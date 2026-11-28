@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'register_screen.dart';
+import 'package:go_router/go_router.dart';
+import '../../../../core/router/route_names.dart';
 
 class LoginScreen extends StatelessWidget {
   const LoginScreen({super.key});
@@ -92,11 +93,7 @@ class LoginScreen extends StatelessWidget {
 
                 TextButton(
                   onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const RegisterScreen(),
-                      ),
-                    );
+                    context.push(AppRoutes.register);
                   },
                   child: const Text(
                     "Create New Account",
