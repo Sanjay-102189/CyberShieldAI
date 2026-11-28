@@ -54,7 +54,7 @@ class DefaultFirebaseOptions {
 
   static const FirebaseOptions android = FirebaseOptions(
     apiKey: 'AIzaSyAGJOJYbrjIiwI4rlv8WoWbSqJrFjwIFAM',
-    appId: '1:644417834142:android:cd595cb7033f58b7e4ff8f',
+    appId: '1:644417834142:android:4ae3931a59171d39e4ff8f',
     messagingSenderId: '644417834142',
     projectId: 'cybershieldai-be982',
     storageBucket: 'cybershieldai-be982.firebasestorage.app',
