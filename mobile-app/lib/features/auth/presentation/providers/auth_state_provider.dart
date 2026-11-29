@@ -1,13 +1,33 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+import '../../data/datasources/firebase_auth_datasource.dart';
+import '../../data/repositories/auth_repository_impl.dart';
+import '../../domain/entities/auth_user.dart';
+import '../../domain/repositories/auth_repository.dart';
 
 /// Provides the FirebaseAuth instance so it can be overridden in tests.
 final firebaseAuthProvider = Provider<FirebaseAuth>((ref) {
   return FirebaseAuth.instance;
 });
 
-/// Streams the current Firebase authentication state.
-final authStateChangesProvider = StreamProvider<User?>((ref) {
-  final auth = ref.watch(firebaseAuthProvider);
-  return auth.authStateChanges();
+/// Provides the GoogleSignIn instance so it can be overridden in tests.
+final googleSignInProvider = Provider<GoogleSignIn>((ref) {
+  return GoogleSignIn();
+});
+
+final firebaseAuthDataSourceProvider = Provider<FirebaseAuthDataSource>((ref) {
+  return FirebaseAuthDataSource(
+    firebaseAuth: ref.watch(firebaseAuthProvider),
+    googleSignIn: ref.watch(googleSignInProvider),
+  );
+});
+
+final authRepositoryProvider = Provider<AuthRepository>((ref) {
+  return AuthRepositoryImpl(ref.watch(firebaseAuthDataSourceProvider));
+});
+
+/// Streams the current authenticated user (including reload/verification updates).
+final authStateChangesProvider = StreamProvider<AuthUser?>((ref) {
+  return ref.watch(authRepositoryProvider).watchAuthState();
 });

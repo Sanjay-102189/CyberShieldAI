@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../providers/auth_controller.dart';
 import '../providers/auth_state_provider.dart';
 
-/// Temporary authenticated landing screen for Milestone 0 Step 3.
+/// Temporary authenticated landing screen for Milestone 0.
 class HomePlaceholderScreen extends ConsumerWidget {
   const HomePlaceholderScreen({super.key});
 
@@ -18,7 +19,7 @@ class HomePlaceholderScreen extends ConsumerWidget {
             tooltip: 'Sign Out',
             icon: const Icon(Icons.logout),
             onPressed: () async {
-              await ref.read(firebaseAuthProvider).signOut();
+              await ref.read(authControllerProvider.notifier).signOut();
             },
           ),
         ],
@@ -45,7 +46,7 @@ class HomePlaceholderScreen extends ConsumerWidget {
               const SizedBox(height: 24),
               ElevatedButton.icon(
                 onPressed: () async {
-                  await ref.read(firebaseAuthProvider).signOut();
+                  await ref.read(authControllerProvider.notifier).signOut();
                 },
                 icon: const Icon(Icons.logout),
                 label: const Text('Sign Out'),

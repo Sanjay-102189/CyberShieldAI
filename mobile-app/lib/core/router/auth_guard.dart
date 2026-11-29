@@ -1,23 +1,37 @@
 import 'route_names.dart';
 
-/// Pure authentication redirect guard for GoRouter.
+/// Pure authentication and email-verification redirect guard for GoRouter.
 ///
 /// [isAuthenticated]:
 /// - `null` while Firebase auth state is still initializing/loading.
 /// - `false` when unauthenticated.
 /// - `true` when authenticated.
 ///
-/// Email verification is NOT enforced at the router guard level in Step 3;
-/// any signed-in Firebase user is treated as authenticated until Step 4
-/// introduces the verification policy and workflow.
+/// [isEmailVerified]:
+/// - Checked when [isAuthenticated] is `true`.
+/// - Unverified users cannot access `/home` and are routed to `/verify-email`.
 String? authRedirect({
   required bool? isAuthenticated,
+  bool isEmailVerified = false,
+  bool hasAuthError = false,
   required String matchedLocation,
   Map<String, String> queryParameters = const {},
 }) {
   final isAuthRoute = matchedLocation == AppRoutes.login ||
       matchedLocation == AppRoutes.register ||
+      matchedLocation == AppRoutes.forgotPassword ||
       matchedLocation == AppRoutes.welcome;
+
+  if (hasAuthError) {
+    if (matchedLocation == AppRoutes.login &&
+        queryParameters['authError'] == '1') {
+      return null;
+    }
+    if (isAuthRoute && matchedLocation != AppRoutes.welcome) {
+      return null;
+    }
+    return '${AppRoutes.login}?authError=1';
+  }
 
   // Allow Firebase auth state to resolve on splash without premature redirects.
   if (isAuthenticated == null) {
@@ -25,18 +39,31 @@ String? authRedirect({
   }
 
   if (!isAuthenticated) {
-    // Unauthenticated users cannot access protected routes like /home.
+    // Unauthenticated users cannot access protected routes or verify-email.
     if (matchedLocation == AppRoutes.home ||
-        matchedLocation.startsWith('${AppRoutes.home}/')) {
+        matchedLocation.startsWith('${AppRoutes.home}/') ||
+        matchedLocation == AppRoutes.verifyEmail) {
+      if (matchedLocation == AppRoutes.verifyEmail) {
+        return AppRoutes.login;
+      }
       final from = Uri.encodeComponent(matchedLocation);
       return '${AppRoutes.login}?from=$from';
     }
-    // Allow /splash, /welcome, /login, /register without redirect loops.
     return null;
   }
 
-  // Authenticated user: redirect away from splash/welcome/login/register.
-  if (isAuthRoute || matchedLocation == AppRoutes.splash) {
+  // Signed in, but email is not verified: enforce verification-pending screen.
+  if (!isEmailVerified) {
+    if (matchedLocation == AppRoutes.verifyEmail) {
+      return null;
+    }
+    return AppRoutes.verifyEmail;
+  }
+
+  // Authenticated & verified user: redirect away from auth/verification/splash routes.
+  if (isAuthRoute ||
+      matchedLocation == AppRoutes.splash ||
+      matchedLocation == AppRoutes.verifyEmail) {
     final from = queryParameters['from'];
     if (_isSafePostAuthRedirect(from)) {
       return from;
