@@ -1,0 +1,11 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Direct Firebase client SDK access is disabled.
+    // Future uploads will use the separately authorized backend workflow.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
