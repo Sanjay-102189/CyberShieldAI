@@ -97,8 +97,9 @@ class FirebaseAuthDataSource {
         idToken: googleAuth.idToken,
       );
 
-      final userCredential =
-          await _firebaseAuth.signInWithCredential(oauthCredential);
+      final userCredential = await _firebaseAuth.signInWithCredential(
+        oauthCredential,
+      );
       return _mapUser(userCredential.user);
     } on AuthFailure {
       rethrow;

@@ -1,9 +1,6 @@
 /// User-safe authentication failure mapped from Firebase Auth or Google Sign-In.
 class AuthFailure implements Exception {
-  const AuthFailure({
-    required this.code,
-    required this.message,
-  });
+  const AuthFailure({required this.code, required this.message});
 
   final String code;
   final String message;
@@ -35,7 +32,8 @@ class AuthFailure implements Exception {
       case 'weak-password':
         return const AuthFailure(
           code: 'weak-password',
-          message: 'Password is too weak. Use at least 8 characters with uppercase, lowercase, and a number.',
+          message:
+              'Password is too weak. Use at least 8 characters with uppercase, lowercase, and a number.',
         );
       case 'too-many-requests':
         return const AuthFailure(
@@ -45,7 +43,8 @@ class AuthFailure implements Exception {
       case 'network-request-failed':
         return const AuthFailure(
           code: 'network-request-failed',
-          message: 'Network error. Check your internet connection and try again.',
+          message:
+              'Network error. Check your internet connection and try again.',
         );
       case 'operation-not-allowed':
         return const AuthFailure(

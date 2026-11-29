@@ -11,19 +11,25 @@ void main() {
       );
     });
 
-    test('redirects non-splash route to /splash while auth state is unknown', () {
-      expect(
-        authRedirect(isAuthenticated: null, matchedLocation: AppRoutes.home),
-        AppRoutes.splash,
-      );
-    });
+    test(
+      'redirects non-splash route to /splash while auth state is unknown',
+      () {
+        expect(
+          authRedirect(isAuthenticated: null, matchedLocation: AppRoutes.home),
+          AppRoutes.splash,
+        );
+      },
+    );
 
-    test('redirects unauthenticated access to /home to /login with from param', () {
-      expect(
-        authRedirect(isAuthenticated: false, matchedLocation: AppRoutes.home),
-        '${AppRoutes.login}?from=%2Fhome',
-      );
-    });
+    test(
+      'redirects unauthenticated access to /home to /login with from param',
+      () {
+        expect(
+          authRedirect(isAuthenticated: false, matchedLocation: AppRoutes.home),
+          '${AppRoutes.login}?from=%2Fhome',
+        );
+      },
+    );
 
     test('redirects unauthenticated access to /verify-email to /login', () {
       expect(
@@ -62,18 +68,25 @@ void main() {
       );
     });
 
-    test('redirects signed-in unverified user on /login or /splash to /verify-email', () {
-      for (final route in [AppRoutes.splash, AppRoutes.login, AppRoutes.register]) {
-        expect(
-          authRedirect(
-            isAuthenticated: true,
-            isEmailVerified: false,
-            matchedLocation: route,
-          ),
-          AppRoutes.verifyEmail,
-        );
-      }
-    });
+    test(
+      'redirects signed-in unverified user on /login or /splash to /verify-email',
+      () {
+        for (final route in [
+          AppRoutes.splash,
+          AppRoutes.login,
+          AppRoutes.register,
+        ]) {
+          expect(
+            authRedirect(
+              isAuthenticated: true,
+              isEmailVerified: false,
+              matchedLocation: route,
+            ),
+            AppRoutes.verifyEmail,
+          );
+        }
+      },
+    );
 
     test('allows signed-in unverified user on /verify-email', () {
       expect(
@@ -86,25 +99,28 @@ void main() {
       );
     });
 
-    test('redirects verified user on /login, /register, /verify-email, /splash to /home', () {
-      for (final route in [
-        AppRoutes.splash,
-        AppRoutes.welcome,
-        AppRoutes.login,
-        AppRoutes.register,
-        AppRoutes.forgotPassword,
-        AppRoutes.verifyEmail,
-      ]) {
-        expect(
-          authRedirect(
-            isAuthenticated: true,
-            isEmailVerified: true,
-            matchedLocation: route,
-          ),
-          AppRoutes.home,
-        );
-      }
-    });
+    test(
+      'redirects verified user on /login, /register, /verify-email, /splash to /home',
+      () {
+        for (final route in [
+          AppRoutes.splash,
+          AppRoutes.welcome,
+          AppRoutes.login,
+          AppRoutes.register,
+          AppRoutes.forgotPassword,
+          AppRoutes.verifyEmail,
+        ]) {
+          expect(
+            authRedirect(
+              isAuthenticated: true,
+              isEmailVerified: true,
+              matchedLocation: route,
+            ),
+            AppRoutes.home,
+          );
+        }
+      },
+    );
 
     test('preserves safe from deep-link destination after verified login', () {
       expect(

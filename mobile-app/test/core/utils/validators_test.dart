@@ -15,19 +15,28 @@ void main() {
       expect(Validators.validateLoginPassword('abc'), isNull);
     });
 
-    test('validateRegistrationPassword enforces length, upper, lower, digit', () {
-      expect(Validators.validateRegistrationPassword('short1A'), isNotNull);
-      expect(Validators.validateRegistrationPassword('alllowercase1'), isNotNull);
-      expect(Validators.validateRegistrationPassword('ALLUPPERCASE1'), isNotNull);
-      expect(Validators.validateRegistrationPassword('NoNumbersHere'), isNotNull);
-      expect(Validators.validateRegistrationPassword('StrongPass1'), isNull);
-    });
+    test(
+      'validateRegistrationPassword enforces length, upper, lower, digit',
+      () {
+        expect(Validators.validateRegistrationPassword('short1A'), isNotNull);
+        expect(
+          Validators.validateRegistrationPassword('alllowercase1'),
+          isNotNull,
+        );
+        expect(
+          Validators.validateRegistrationPassword('ALLUPPERCASE1'),
+          isNotNull,
+        );
+        expect(
+          Validators.validateRegistrationPassword('NoNumbersHere'),
+          isNotNull,
+        );
+        expect(Validators.validateRegistrationPassword('StrongPass1'), isNull);
+      },
+    );
 
     test('validateConfirmPassword checks equality', () {
-      expect(
-        Validators.validateConfirmPassword('', 'StrongPass1'),
-        isNotNull,
-      );
+      expect(Validators.validateConfirmPassword('', 'StrongPass1'), isNotNull);
       expect(
         Validators.validateConfirmPassword('Mismatch1', 'StrongPass1'),
         isNotNull,

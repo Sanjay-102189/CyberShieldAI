@@ -113,34 +113,40 @@ void main() {
     fakeRepo.dispose();
   });
 
-  test('registerWithEmail sends verification email and starts cooldown', () async {
-    final notifier = container.read(authControllerProvider.notifier);
-    final ok = await notifier.registerWithEmail(
-      email: 'new@cybershield.ai',
-      password: 'StrongPass1',
-    );
+  test(
+    'registerWithEmail sends verification email and starts cooldown',
+    () async {
+      final notifier = container.read(authControllerProvider.notifier);
+      final ok = await notifier.registerWithEmail(
+        email: 'new@cybershield.ai',
+        password: 'StrongPass1',
+      );
 
-    expect(ok, isTrue);
-    expect(fakeRepo.verificationEmailsSent, 1);
-    final state = container.read(authControllerProvider);
-    expect(state.resendCooldownSeconds, 60);
-    expect(state.infoMessage, isNotNull);
-  });
+      expect(ok, isTrue);
+      expect(fakeRepo.verificationEmailsSent, 1);
+      final state = container.read(authControllerProvider);
+      expect(state.resendCooldownSeconds, 60);
+      expect(state.infoMessage, isNotNull);
+    },
+  );
 
-  test('signInWithEmail surfaces AuthFailure message on invalid credentials', () async {
-    fakeRepo.shouldThrowOnSignIn = true;
-    final notifier = container.read(authControllerProvider.notifier);
-    final ok = await notifier.signInWithEmail(
-      email: 'user@cybershield.ai',
-      password: 'wrong',
-    );
+  test(
+    'signInWithEmail surfaces AuthFailure message on invalid credentials',
+    () async {
+      fakeRepo.shouldThrowOnSignIn = true;
+      final notifier = container.read(authControllerProvider.notifier);
+      final ok = await notifier.signInWithEmail(
+        email: 'user@cybershield.ai',
+        password: 'wrong',
+      );
 
-    expect(ok, isFalse);
-    expect(
-      container.read(authControllerProvider).errorMessage,
-      'Invalid email or password.',
-    );
-  });
+      expect(ok, isFalse);
+      expect(
+        container.read(authControllerProvider).errorMessage,
+        'Invalid email or password.',
+      );
+    },
+  );
 
   test('checkEmailVerified reloads user and reflects verified state', () async {
     final notifier = container.read(authControllerProvider.notifier);
@@ -154,20 +160,26 @@ void main() {
     expect(await notifier.checkEmailVerified(), isTrue);
   });
 
-  test('sendPasswordResetEmail records reset and sets confirmation message', () async {
-    final notifier = container.read(authControllerProvider.notifier);
-    final ok = await notifier.sendPasswordResetEmail('user@cybershield.ai');
+  test(
+    'sendPasswordResetEmail records reset and sets confirmation message',
+    () async {
+      final notifier = container.read(authControllerProvider.notifier);
+      final ok = await notifier.sendPasswordResetEmail('user@cybershield.ai');
 
-    expect(ok, isTrue);
-    expect(fakeRepo.passwordResetsSent, 1);
-    expect(container.read(authControllerProvider).infoMessage, isNotNull);
-  });
+      expect(ok, isTrue);
+      expect(fakeRepo.passwordResetsSent, 1);
+      expect(container.read(authControllerProvider).infoMessage, isNotNull);
+    },
+  );
 
-  test('signOut clears controller state and calls repository signOut', () async {
-    final notifier = container.read(authControllerProvider.notifier);
-    await notifier.signOut();
+  test(
+    'signOut clears controller state and calls repository signOut',
+    () async {
+      final notifier = container.read(authControllerProvider.notifier);
+      await notifier.signOut();
 
-    expect(fakeRepo.signOutCalls, 1);
-    expect(container.read(authControllerProvider).resendCooldownSeconds, 0);
-  });
+      expect(fakeRepo.signOutCalls, 1);
+      expect(container.read(authControllerProvider).resendCooldownSeconds, 0);
+    },
+  );
 }

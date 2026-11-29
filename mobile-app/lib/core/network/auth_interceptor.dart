@@ -8,10 +8,7 @@ typedef IdTokenProvider = Future<String?> Function({bool forceRefresh});
 ///
 /// Never logs tokens or credentials.
 class AuthInterceptor extends Interceptor {
-  AuthInterceptor({
-    required this._getIdToken,
-    required this._retryClient,
-  });
+  AuthInterceptor({required this._getIdToken, required this._retryClient});
 
   final IdTokenProvider _getIdToken;
   final Dio _retryClient;
@@ -92,10 +89,7 @@ class AuthInterceptor extends Interceptor {
           ...err.requestOptions.headers,
           'Authorization': 'Bearer $refreshedToken',
         },
-        extra: {
-          ...err.requestOptions.extra,
-          _retriedExtraKey: true,
-        },
+        extra: {...err.requestOptions.extra, _retriedExtraKey: true},
       );
 
       final response = await _retryClient.fetch<dynamic>(retryOptions);

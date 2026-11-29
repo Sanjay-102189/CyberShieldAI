@@ -18,21 +18,13 @@ class WelcomeScreen extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
 
             children: [
-
-              const Icon(
-                Icons.shield,
-                color: Colors.blue,
-                size: 120,
-              ),
+              const Icon(Icons.shield, color: Colors.blue, size: 120),
 
               const SizedBox(height: 30),
 
               const Text(
                 "Welcome to CyberShield AI",
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
                 textAlign: TextAlign.center,
               ),
 
@@ -41,10 +33,7 @@ class WelcomeScreen extends StatelessWidget {
               const Text(
                 "Your Personal AI Powered Cyber Security Assistant",
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 17,
-                  color: Colors.grey,
-                ),
+                style: TextStyle(fontSize: 17, color: Colors.grey),
               ),
 
               const SizedBox(height: 50),
@@ -64,14 +53,10 @@ class WelcomeScreen extends StatelessWidget {
 
                   child: const Text(
                     "Get Started",
-                    style: TextStyle(
-                      fontSize: 18,
-                      color: Colors.white,
-                    ),
+                    style: TextStyle(fontSize: 18, color: Colors.white),
                   ),
                 ),
               ),
-
             ],
           ),
         ),

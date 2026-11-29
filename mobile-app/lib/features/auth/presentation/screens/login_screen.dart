@@ -8,10 +8,7 @@ import '../../../../core/utils/validators.dart';
 import '../providers/auth_controller.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
-  const LoginScreen({
-    super.key,
-    this.hasSessionError = false,
-  });
+  const LoginScreen({super.key, this.hasSessionError = false});
 
   final bool hasSessionError;
 
@@ -34,7 +31,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    await ref.read(authControllerProvider.notifier).signInWithEmail(
+    await ref
+        .read(authControllerProvider.notifier)
+        .signInWithEmail(
           email: _emailController.text,
           password: _passwordController.text,
         );
@@ -43,7 +42,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authControllerProvider);
-    final displayError = authState.errorMessage ??
+    final displayError =
+        authState.errorMessage ??
         (widget.hasSessionError
             ? 'Unable to verify your session. Please sign in again.'
             : null);
@@ -62,25 +62,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const SizedBox(height: AppSpacing.lg),
-                const Icon(
-                  Icons.security,
-                  color: AppColors.accent,
-                  size: 72,
-                ),
+                const Icon(Icons.security, color: AppColors.accent, size: 72),
                 const SizedBox(height: AppSpacing.md),
                 Text(
                   'Welcome Back',
                   style: Theme.of(context).textTheme.displayLarge?.copyWith(
-                        color: AppColors.textOnDark,
-                      ),
+                    color: AppColors.textOnDark,
+                  ),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
                   'Login to continue',
                   style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        color: AppColors.textOnDarkSecondary,
-                      ),
+                    color: AppColors.textOnDarkSecondary,
+                  ),
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: AppSpacing.xl),
@@ -123,8 +119,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     prefixIcon: const Icon(Icons.lock),
                     fillColor: Colors.white,
                     suffixIcon: IconButton(
-                      tooltip:
-                          _obscurePassword ? 'Show password' : 'Hide password',
+                      tooltip: _obscurePassword
+                          ? 'Show password'
+                          : 'Hide password',
                       icon: Icon(
                         _obscurePassword
                             ? Icons.visibility
@@ -165,7 +162,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       backgroundColor: AppColors.accent,
                       foregroundColor: AppColors.primary,
                     ),
-                    child: authState.isLoading &&
+                    child:
+                        authState.isLoading &&
                             authState.activeAction == AuthActionType.login
                         ? const SizedBox(
                             height: 20,
@@ -188,17 +186,21 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     onPressed: authState.isLoading
                         ? null
                         : () => ref
-                            .read(authControllerProvider.notifier)
-                            .signInWithGoogle(),
+                              .read(authControllerProvider.notifier)
+                              .signInWithGoogle(),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: Colors.white,
                       side: const BorderSide(color: AppColors.borderDark),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
+                        borderRadius: BorderRadius.circular(
+                          AppSpacing.radiusMd,
+                        ),
                       ),
                     ),
-                    icon: authState.isLoading &&
-                            authState.activeAction == AuthActionType.googleSignIn
+                    icon:
+                        authState.isLoading &&
+                            authState.activeAction ==
+                                AuthActionType.googleSignIn
                         ? const SizedBox(
                             height: 18,
                             width: 18,
@@ -220,10 +222,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                         },
                   child: const Text(
                     'Create New Account',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                    ),
+                    style: TextStyle(color: Colors.white, fontSize: 16),
                   ),
                 ),
               ],

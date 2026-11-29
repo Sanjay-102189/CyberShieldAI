@@ -52,8 +52,8 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                 Text(
                   'Enter your account email and we will send you a password reset link.',
                   style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        color: AppColors.textOnDarkSecondary,
-                      ),
+                    color: AppColors.textOnDarkSecondary,
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.lg),
                 if (authState.errorMessage != null) ...[
@@ -108,7 +108,8 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
                       backgroundColor: AppColors.accent,
                       foregroundColor: AppColors.primary,
                     ),
-                    child: authState.isLoading &&
+                    child:
+                        authState.isLoading &&
                             authState.activeAction ==
                                 AuthActionType.resetPassword
                         ? const SizedBox(

@@ -75,11 +75,13 @@ class AuthController extends Notifier<AuthControllerState> {
       clearInfo: true,
     );
     try {
-      await ref.read(authRepositoryProvider).signInWithEmail(
-            email: email,
-            password: password,
-          );
-      state = state.copyWith(isLoading: false, activeAction: AuthActionType.none);
+      await ref
+          .read(authRepositoryProvider)
+          .signInWithEmail(email: email, password: password);
+      state = state.copyWith(
+        isLoading: false,
+        activeAction: AuthActionType.none,
+      );
       return true;
     } on AuthFailure catch (e) {
       state = state.copyWith(
@@ -103,7 +105,9 @@ class AuthController extends Notifier<AuthControllerState> {
       clearInfo: true,
     );
     try {
-      await ref.read(authRepositoryProvider).registerWithEmail(
+      await ref
+          .read(authRepositoryProvider)
+          .registerWithEmail(
             email: email,
             password: password,
             displayName: displayName,
@@ -134,7 +138,10 @@ class AuthController extends Notifier<AuthControllerState> {
     );
     try {
       await ref.read(authRepositoryProvider).signInWithGoogle();
-      state = state.copyWith(isLoading: false, activeAction: AuthActionType.none);
+      state = state.copyWith(
+        isLoading: false,
+        activeAction: AuthActionType.none,
+      );
       return true;
     } on AuthFailure catch (e) {
       state = state.copyWith(

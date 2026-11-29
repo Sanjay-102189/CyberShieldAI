@@ -17,7 +17,8 @@ String? authRedirect({
   required String matchedLocation,
   Map<String, String> queryParameters = const {},
 }) {
-  final isAuthRoute = matchedLocation == AppRoutes.login ||
+  final isAuthRoute =
+      matchedLocation == AppRoutes.login ||
       matchedLocation == AppRoutes.register ||
       matchedLocation == AppRoutes.forgotPassword ||
       matchedLocation == AppRoutes.welcome;

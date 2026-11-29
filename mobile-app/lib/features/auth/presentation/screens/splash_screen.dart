@@ -20,14 +20,11 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
   void initState() {
     super.initState();
 
-    _timer = Timer(
-      const Duration(seconds: 3),
-      () {
-        if (!mounted) return;
-        _minDurationElapsed = true;
-        _tryNavigateToWelcome();
-      },
-    );
+    _timer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      _minDurationElapsed = true;
+      _tryNavigateToWelcome();
+    });
   }
 
   void _tryNavigateToWelcome() {
@@ -60,11 +57,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.security,
-              color: Colors.white,
-              size: 90,
-            ),
+            Icon(Icons.security, color: Colors.white, size: 90),
             SizedBox(height: 20),
             Text(
               "CyberShield AI",
@@ -77,10 +70,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
             SizedBox(height: 10),
             Text(
               "AI Powered Cyber Threat Analyzer",
-              style: TextStyle(
-                color: Colors.white70,
-                fontSize: 16,
-              ),
+              style: TextStyle(color: Colors.white70, fontSize: 16),
             ),
           ],
         ),

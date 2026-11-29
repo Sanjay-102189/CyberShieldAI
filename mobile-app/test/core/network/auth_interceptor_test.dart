@@ -14,8 +14,7 @@ class _FakeHttpClientAdapter implements HttpClientAdapter {
     RequestOptions options,
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
-  ) =>
-      onFetch(options);
+  ) => onFetch(options);
 
   @override
   void close({bool force = false}) {}
@@ -57,27 +56,30 @@ void main() {
       expect(capturedAuthHeader, 'Bearer token-123');
     });
 
-    test('rejects authenticated request safely when session is missing', () async {
-      final adapter = _FakeHttpClientAdapter(
-        (_) async => _jsonBody({'ok': true}, 200),
-      );
-      final dio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
-        ..httpClientAdapter = adapter;
-      final retryDio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
-        ..httpClientAdapter = adapter;
+    test(
+      'rejects authenticated request safely when session is missing',
+      () async {
+        final adapter = _FakeHttpClientAdapter(
+          (_) async => _jsonBody({'ok': true}, 200),
+        );
+        final dio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
+          ..httpClientAdapter = adapter;
+        final retryDio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
+          ..httpClientAdapter = adapter;
 
-      dio.interceptors.add(
-        AuthInterceptor(
-          getIdToken: ({bool forceRefresh = false}) async => null,
-          retryClient: retryDio,
-        ),
-      );
+        dio.interceptors.add(
+          AuthInterceptor(
+            getIdToken: ({bool forceRefresh = false}) async => null,
+            retryClient: retryDio,
+          ),
+        );
 
-      await expectLater(
-        () => dio.get<dynamic>('/users/me'),
-        throwsA(isA<DioException>()),
-      );
-    });
+        await expectLater(
+          () => dio.get<dynamic>('/users/me'),
+          throwsA(isA<DioException>()),
+        );
+      },
+    );
 
     test('refreshes token and retries once on 401', () async {
       int callCount = 0;
@@ -139,72 +141,79 @@ void main() {
       expect(callCount, 1);
     });
 
-    test('public requests with requiresAuth: false do not receive Authorization header',
-        () async {
-      String? capturedAuthHeader;
-      final adapter = _FakeHttpClientAdapter((options) async {
-        capturedAuthHeader = options.headers['Authorization'] as String?;
-        return _jsonBody({'status': 'ok'}, 200);
-      });
+    test(
+      'public requests with requiresAuth: false do not receive Authorization header',
+      () async {
+        String? capturedAuthHeader;
+        final adapter = _FakeHttpClientAdapter((options) async {
+          capturedAuthHeader = options.headers['Authorization'] as String?;
+          return _jsonBody({'status': 'ok'}, 200);
+        });
 
-      final dio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
-        ..httpClientAdapter = adapter;
-      final retryDio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
-        ..httpClientAdapter = adapter;
+        final dio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
+          ..httpClientAdapter = adapter;
+        final retryDio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
+          ..httpClientAdapter = adapter;
 
-      dio.interceptors.add(
-        AuthInterceptor(
-          getIdToken: ({bool forceRefresh = false}) async => 'secret-token',
-          retryClient: retryDio,
-        ),
-      );
+        dio.interceptors.add(
+          AuthInterceptor(
+            getIdToken: ({bool forceRefresh = false}) async => 'secret-token',
+            retryClient: retryDio,
+          ),
+        );
 
-      final response = await dio.get<Map<String, dynamic>>(
-        '/health',
-        options: Options(extra: {AuthInterceptor.requiresAuthExtraKey: false}),
-      );
-      expect(response.statusCode, 200);
-      expect(capturedAuthHeader, isNull);
-    });
+        final response = await dio.get<Map<String, dynamic>>(
+          '/health',
+          options: Options(
+            extra: {AuthInterceptor.requiresAuthExtraKey: false},
+          ),
+        );
+        expect(response.statusCode, 200);
+        expect(capturedAuthHeader, isNull);
+      },
+    );
 
-    test('concurrent 401 responses share a single token refresh call', () async {
-      int refreshCalls = 0;
-      final adapter = _FakeHttpClientAdapter((options) async {
-        final auth = options.headers['Authorization'] as String?;
-        if (auth == 'Bearer stale-token') {
-          return _jsonBody({'error': 'expired'}, 401);
-        }
-        return _jsonBody({'ok': true}, 200);
-      });
+    test(
+      'concurrent 401 responses share a single token refresh call',
+      () async {
+        int refreshCalls = 0;
+        final adapter = _FakeHttpClientAdapter((options) async {
+          final auth = options.headers['Authorization'] as String?;
+          if (auth == 'Bearer stale-token') {
+            return _jsonBody({'error': 'expired'}, 401);
+          }
+          return _jsonBody({'ok': true}, 200);
+        });
 
-      final dio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
-        ..httpClientAdapter = adapter;
-      final retryDio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
-        ..httpClientAdapter = adapter;
+        final dio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
+          ..httpClientAdapter = adapter;
+        final retryDio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
+          ..httpClientAdapter = adapter;
 
-      dio.interceptors.add(
-        AuthInterceptor(
-          getIdToken: ({bool forceRefresh = false}) async {
-            if (forceRefresh) {
-              refreshCalls++;
-              await Future<void>.delayed(const Duration(milliseconds: 20));
-              return 'fresh-token';
-            }
-            return 'stale-token';
-          },
-          retryClient: retryDio,
-        ),
-      );
+        dio.interceptors.add(
+          AuthInterceptor(
+            getIdToken: ({bool forceRefresh = false}) async {
+              if (forceRefresh) {
+                refreshCalls++;
+                await Future<void>.delayed(const Duration(milliseconds: 20));
+                return 'fresh-token';
+              }
+              return 'stale-token';
+            },
+            retryClient: retryDio,
+          ),
+        );
 
-      final responses = await Future.wait([
-        dio.get<Map<String, dynamic>>('/a'),
-        dio.get<Map<String, dynamic>>('/b'),
-        dio.get<Map<String, dynamic>>('/c'),
-      ]);
+        final responses = await Future.wait([
+          dio.get<Map<String, dynamic>>('/a'),
+          dio.get<Map<String, dynamic>>('/b'),
+          dio.get<Map<String, dynamic>>('/c'),
+        ]);
 
-      expect(responses.every((r) => r.statusCode == 200), isTrue);
-      expect(refreshCalls, 1);
-    });
+        expect(responses.every((r) => r.statusCode == 200), isTrue);
+        expect(refreshCalls, 1);
+      },
+    );
 
     test('does not retry non-replayable FormData requests on 401', () async {
       int refreshCalls = 0;

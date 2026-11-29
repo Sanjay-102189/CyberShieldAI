@@ -7,7 +7,11 @@ import '../constants/app_spacing.dart';
 class AppTheme {
   const AppTheme._();
 
-  static TextTheme _buildTextTheme(TextTheme base, Color primary, Color secondary) {
+  static TextTheme _buildTextTheme(
+    TextTheme base,
+    Color primary,
+    Color secondary,
+  ) {
     final inter = GoogleFonts.interTextTheme(base);
     return inter.copyWith(
       displayLarge: GoogleFonts.spaceGrotesk(

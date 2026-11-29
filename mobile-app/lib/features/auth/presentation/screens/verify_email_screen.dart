@@ -63,8 +63,8 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen>
               Text(
                 'Check Your Inbox',
                 style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                      color: AppColors.textOnDark,
-                    ),
+                  color: AppColors.textOnDark,
+                ),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: AppSpacing.sm),
@@ -72,8 +72,8 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen>
                 'We sent a verification link to ${user?.email ?? 'your email'}. '
                 'Verify your email address to access CyberShield AI.',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: AppColors.textOnDarkSecondary,
-                    ),
+                  color: AppColors.textOnDarkSecondary,
+                ),
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: AppSpacing.lg),
@@ -113,13 +113,14 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen>
                   onPressed: authState.isLoading
                       ? null
                       : () => ref
-                          .read(authControllerProvider.notifier)
-                          .checkEmailVerified(),
+                            .read(authControllerProvider.notifier)
+                            .checkEmailVerified(),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.accent,
                     foregroundColor: AppColors.primary,
                   ),
-                  child: authState.isLoading &&
+                  child:
+                      authState.isLoading &&
                           authState.activeAction ==
                               AuthActionType.checkVerification
                       ? const SizedBox(
@@ -137,8 +138,8 @@ class _VerifyEmailScreenState extends ConsumerState<VerifyEmailScreen>
                   onPressed: authState.isLoading || cooldown > 0
                       ? null
                       : () => ref
-                          .read(authControllerProvider.notifier)
-                          .resendVerificationEmail(),
+                            .read(authControllerProvider.notifier)
+                            .resendVerificationEmail(),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: Colors.white,
                     side: const BorderSide(color: AppColors.borderDark),

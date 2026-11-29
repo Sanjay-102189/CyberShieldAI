@@ -32,7 +32,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
   Future<void> _submit() async {
     if (!(_formKey.currentState?.validate() ?? false)) return;
-    await ref.read(authControllerProvider.notifier).registerWithEmail(
+    await ref
+        .read(authControllerProvider.notifier)
+        .registerWithEmail(
           email: _emailController.text,
           password: _passwordController.text,
           displayName: _nameController.text,
@@ -108,8 +110,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                     prefixIcon: const Icon(Icons.lock),
                     fillColor: Colors.white,
                     suffixIcon: IconButton(
-                      tooltip:
-                          _obscurePassword ? 'Show password' : 'Hide password',
+                      tooltip: _obscurePassword
+                          ? 'Show password'
+                          : 'Hide password',
                       icon: Icon(
                         _obscurePassword
                             ? Icons.visibility
@@ -136,8 +139,9 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                     prefixIcon: const Icon(Icons.lock_outline),
                     fillColor: Colors.white,
                     suffixIcon: IconButton(
-                      tooltip:
-                          _obscureConfirm ? 'Show password' : 'Hide password',
+                      tooltip: _obscureConfirm
+                          ? 'Show password'
+                          : 'Hide password',
                       icon: Icon(
                         _obscureConfirm
                             ? Icons.visibility
@@ -164,7 +168,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                       backgroundColor: AppColors.accent,
                       foregroundColor: AppColors.primary,
                     ),
-                    child: authState.isLoading &&
+                    child:
+                        authState.isLoading &&
                             authState.activeAction == AuthActionType.register
                         ? const SizedBox(
                             height: 20,
