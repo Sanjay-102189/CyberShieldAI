@@ -3,28 +3,66 @@ import { z } from 'zod';
 
 dotenv.config();
 
-const envSchema = z.object({
-  PORT: z.coerce.number().int().min(1).max(65535).default(5000),
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
-  MONGODB_URI: z
-    .string()
-    .trim()
-    .min(1, 'MONGODB_URI is required')
-    .refine(
-      (uri) => uri.startsWith('mongodb://') || uri.startsWith('mongodb+srv://'),
-      'MONGODB_URI must be a valid MongoDB connection string',
-    ),
-  FIREBASE_PROJECT_ID: z.string().trim().optional().default(''),
-  FIREBASE_CLIENT_EMAIL: z.string().trim().optional().default(''),
-  FIREBASE_PRIVATE_KEY: z.string().trim().optional().default(''),
-  FIREBASE_SERVICE_ACCOUNT: z.string().trim().optional().default(''),
-  ALLOWED_ORIGINS: z
-    .string()
-    .trim()
-    .default('http://localhost:3000,http://localhost:5000'),
-  RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
-  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
-});
+function booleanFromEnv(defaultValue: boolean) {
+  return z
+    .union([
+      z.boolean(),
+      z.enum(['true', 'false']).transform((value) => value === 'true'),
+    ])
+    .default(defaultValue);
+}
+
+const envSchema = z
+  .object({
+    PORT: z.coerce.number().int().min(1).max(65535).default(5000),
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    MONGODB_URI: z
+      .string()
+      .trim()
+      .min(1, 'MONGODB_URI is required')
+      .refine(
+        (uri) => uri.startsWith('mongodb://') || uri.startsWith('mongodb+srv://'),
+        'MONGODB_URI must be a valid MongoDB connection string',
+      ),
+    FIREBASE_PROJECT_ID: z.string().trim().optional().default(''),
+    FIREBASE_CLIENT_EMAIL: z.string().trim().optional().default(''),
+    FIREBASE_PRIVATE_KEY: z.string().trim().optional().default(''),
+    FIREBASE_SERVICE_ACCOUNT: z.string().trim().optional().default(''),
+    ALLOWED_ORIGINS: z
+      .string()
+      .trim()
+      .default('http://localhost:3000,http://localhost:5000'),
+    RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
+    RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
+    VIRUSTOTAL_ENABLED: booleanFromEnv(false),
+    VIRUSTOTAL_API_KEY: z.string().trim().optional().default(''),
+    VIRUSTOTAL_ALLOW_SUBMIT: booleanFromEnv(false),
+    VIRUSTOTAL_RPM_LIMIT: z.coerce.number().int().min(1).max(3).default(3),
+    VIRUSTOTAL_DAILY_LIMIT: z.coerce.number().int().min(1).max(400).default(400),
+    VIRUSTOTAL_CACHE_TTL_MS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(86_400_000)
+      .default(900_000),
+  })
+  .superRefine((data, ctx) => {
+    if (data.VIRUSTOTAL_ENABLED && !data.VIRUSTOTAL_API_KEY) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['VIRUSTOTAL_API_KEY'],
+        message:
+          'VIRUSTOTAL_API_KEY is required when VIRUSTOTAL_ENABLED is true',
+      });
+    }
+    if (data.VIRUSTOTAL_RPM_LIMIT > data.VIRUSTOTAL_DAILY_LIMIT) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['VIRUSTOTAL_RPM_LIMIT'],
+        message: 'VIRUSTOTAL_RPM_LIMIT cannot exceed VIRUSTOTAL_DAILY_LIMIT',
+      });
+    }
+  });
 
 export type RawEnv = z.infer<typeof envSchema>;
 
