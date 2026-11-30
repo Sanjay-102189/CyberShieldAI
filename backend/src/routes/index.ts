@@ -2,13 +2,27 @@ import { Router } from 'express';
 import type { Model } from 'mongoose';
 import type { VerifyIdTokenFn } from '../middleware/auth.middleware.js';
 import type { UserDocument } from '../models/user.model.js';
+import type { ScanApplicationService } from '../services/threat/scanApplication.service.js';
 import { createHealthRouter } from './health.routes.js';
+import { createScanRouter } from './scan.routes.js';
 import { createUserRouter } from './user.routes.js';
 
 export interface ApiRouterOptions {
   checkDbReady?: () => boolean;
   verifyTokenFn?: VerifyIdTokenFn;
   userModel?: Model<UserDocument>;
+  scanApplicationService?: Pick<
+    ScanApplicationService,
+    | 'executeAndPersistUrlScan'
+    | 'listScans'
+    | 'getScanDetails'
+    | 'deleteScan'
+    | 'deleteAllScans'
+  >;
+  scanRateLimitWindowMs?: number;
+  scanRateLimitMax?: number;
+  bulkDeleteRateLimitWindowMs?: number;
+  bulkDeleteRateLimitMax?: number;
 }
 
 export function createApiV1Router(options: ApiRouterOptions = {}): Router {
@@ -22,6 +36,21 @@ export function createApiV1Router(options: ApiRouterOptions = {}): Router {
       userModel: options.userModel,
     }),
   );
+
+  if (options.scanApplicationService) {
+    apiV1Router.use(
+      '/scans',
+      createScanRouter({
+        verifyTokenFn: options.verifyTokenFn,
+        userModel: options.userModel,
+        scanApplicationService: options.scanApplicationService,
+        scanRateLimitWindowMs: options.scanRateLimitWindowMs,
+        scanRateLimitMax: options.scanRateLimitMax,
+        bulkDeleteRateLimitWindowMs: options.bulkDeleteRateLimitWindowMs,
+        bulkDeleteRateLimitMax: options.bulkDeleteRateLimitMax,
+      }),
+    );
+  }
 
   return apiV1Router;
 }

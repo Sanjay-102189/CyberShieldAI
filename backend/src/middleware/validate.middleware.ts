@@ -8,3 +8,19 @@ export function validateBody(schema: ZodTypeAny) {
     next();
   };
 }
+
+export function validateQuery(schema: ZodTypeAny) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const parsed = schema.parse(req.query ?? {});
+    res.locals.validatedQuery = parsed;
+    next();
+  };
+}
+
+export function validateParams(schema: ZodTypeAny) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const parsed = schema.parse(req.params ?? {});
+    res.locals.validatedParams = parsed;
+    next();
+  };
+}

@@ -1,0 +1,247 @@
+import type { NextFunction, Request, Response } from 'express';
+import { z } from 'zod';
+import { UrlValidationError } from '../domain/threat/urlValidator.js';
+import type { ScanApplicationService } from '../services/threat/scanApplication.service.js';
+import { AppError } from '../utils/appError.js';
+
+export const scanUrlBodySchema = z
+  .object({
+    url: z.string().trim().min(1, 'URL is required').max(2048),
+  })
+  .strict();
+
+const UUID_V4_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export const listScansQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+    sort: z.enum(['newest', 'oldest']).default('newest'),
+    verdict: z
+      .enum(['SAFE', 'MALICIOUS', 'SUSPICIOUS', 'INCONCLUSIVE'])
+      .optional(),
+    scanType: z.enum(['URL', 'MESSAGE', 'FILE']).optional(),
+  })
+  .strict();
+
+export const scanIdParamsSchema = z
+  .object({
+    scanId: z
+      .string()
+      .regex(UUID_V4_REGEX, 'scanId must be a valid UUID v4'),
+  })
+  .strict();
+
+function toSanitizedUrlValidationMessage(err: UrlValidationError): string {
+  switch (err.code) {
+    case 'EMPTY_URL':
+      return 'URL must not be empty';
+    case 'URL_TOO_LONG':
+      return 'URL exceeds maximum allowed length of 2048 characters';
+    case 'MALFORMED_URL':
+      return 'URL is malformed';
+    case 'UNSUPPORTED_SCHEME':
+      return 'Only http and https URL schemes are supported';
+    case 'EMBEDDED_CREDENTIALS':
+      return 'URLs with embedded credentials are not permitted';
+    case 'INVALID_HOSTNAME':
+      return 'URL hostname is invalid';
+    case 'SSRF_BLOCKED_DESTINATION':
+      return 'Local, private, loopback, or reserved destinations are not permitted';
+  }
+}
+
+export function createScanController(
+  scanApplicationService: Pick<
+    ScanApplicationService,
+    | 'executeAndPersistUrlScan'
+    | 'listScans'
+    | 'getScanDetails'
+    | 'deleteScan'
+    | 'deleteAllScans'
+  >,
+) {
+  return {
+    async scanUrl(
+      req: Request,
+      res: Response,
+      next: NextFunction,
+    ): Promise<void> {
+      const uid = req.account?.uid;
+      if (!uid) {
+        next(new AppError('AUTH_001', 'Authentication required', 401));
+        return;
+      }
+
+      const { url } = req.body as z.infer<typeof scanUrlBodySchema>;
+      const abortController = new AbortController();
+
+      const onResponseClose = (): void => {
+        if (!res.writableEnded) {
+          abortController.abort('Client disconnected');
+        }
+      };
+
+      res.once('close', onResponseClose);
+
+      try {
+        const result = await scanApplicationService.executeAndPersistUrlScan(
+          uid,
+          { url },
+          abortController.signal,
+        );
+
+        if (
+          abortController.signal.aborted ||
+          res.writableEnded ||
+          res.destroyed
+        ) {
+          return;
+        }
+
+        res.status(result.persisted ? 201 : 200).json({
+          success: true,
+          data: result,
+        });
+      } catch (err) {
+        if (
+          abortController.signal.aborted ||
+          res.writableEnded ||
+          res.destroyed
+        ) {
+          return;
+        }
+
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+
+        if (err instanceof UrlValidationError) {
+          next(
+            new AppError(
+              'SCAN_001',
+              toSanitizedUrlValidationMessage(err),
+              400,
+            ),
+          );
+          return;
+        }
+
+        next(err);
+      } finally {
+        res.removeListener('close', onResponseClose);
+      }
+    },
+
+    async listScans(
+      req: Request,
+      res: Response,
+      next: NextFunction,
+    ): Promise<void> {
+      try {
+        const uid = req.account?.uid;
+        if (!uid) {
+          throw new AppError('AUTH_001', 'Authentication required', 401);
+        }
+
+        const query = (res.locals.validatedQuery ??
+          listScansQuerySchema.parse(req.query ?? {})) as z.infer<
+          typeof listScansQuerySchema
+        >;
+
+        const result = await scanApplicationService.listScans(uid, query);
+        res.status(200).json({
+          success: true,
+          data: result,
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+
+    async getScanById(
+      req: Request,
+      res: Response,
+      next: NextFunction,
+    ): Promise<void> {
+      try {
+        const uid = req.account?.uid;
+        if (!uid) {
+          throw new AppError('AUTH_001', 'Authentication required', 401);
+        }
+
+        const { scanId } = (res.locals.validatedParams ??
+          scanIdParamsSchema.parse(req.params ?? {})) as z.infer<
+          typeof scanIdParamsSchema
+        >;
+
+        const detail = await scanApplicationService.getScanDetails(uid, scanId);
+        if (!detail) {
+          throw new AppError('SCAN_002', 'Scan not found', 404);
+        }
+
+        res.status(200).json({
+          success: true,
+          data: detail,
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+
+    async deleteScanById(
+      req: Request,
+      res: Response,
+      next: NextFunction,
+    ): Promise<void> {
+      try {
+        const uid = req.account?.uid;
+        if (!uid) {
+          throw new AppError('AUTH_001', 'Authentication required', 401);
+        }
+
+        const { scanId } = (res.locals.validatedParams ??
+          scanIdParamsSchema.parse(req.params ?? {})) as z.infer<
+          typeof scanIdParamsSchema
+        >;
+
+        const result = await scanApplicationService.deleteScan(uid, scanId);
+        if (!result.deleted) {
+          throw new AppError('SCAN_002', 'Scan not found', 404);
+        }
+
+        res.status(200).json({
+          success: true,
+          data: {
+            scanId: result.scanId,
+            deleted: true,
+          },
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+
+    async deleteAllScans(
+      req: Request,
+      res: Response,
+      next: NextFunction,
+    ): Promise<void> {
+      try {
+        const uid = req.account?.uid;
+        if (!uid) {
+          throw new AppError('AUTH_001', 'Authentication required', 401);
+        }
+
+        const result = await scanApplicationService.deleteAllScans(uid);
+        res.status(200).json({
+          success: true,
+          data: result,
+        });
+      } catch (err) {
+        next(err);
+      }
+    },
+  };
+}
