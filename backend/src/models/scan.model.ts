@@ -1,0 +1,197 @@
+import mongoose, { Schema, type InferSchemaType } from 'mongoose';
+
+export const SCAN_RETENTION_DAYS = 90;
+const SCAN_RETENTION_MS = SCAN_RETENTION_DAYS * 86_400_000;
+
+const UUID_V4_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const sanitizedTargetSchema = new Schema(
+  {
+    sanitizedUrl: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 2048,
+    },
+    hostname: {
+      type: String,
+      required: true,
+      lowercase: true,
+      trim: true,
+      maxlength: 253,
+    },
+    originalScheme: {
+      type: String,
+      enum: ['http', 'https'],
+      required: true,
+    },
+    port: {
+      type: String,
+      default: '',
+      maxlength: 5,
+    },
+    isIpLiteral: {
+      type: Boolean,
+      required: true,
+    },
+    redactedQueryParams: {
+      type: [String],
+      default: [],
+    },
+  },
+  {
+    _id: false,
+    strict: 'throw',
+  },
+);
+
+const providerStatusSchema = new Schema(
+  {
+    providerName: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 64,
+    },
+    available: {
+      type: Boolean,
+      required: true,
+    },
+    queryStatus: {
+      type: String,
+      enum: [
+        'COMPLETED',
+        'UNAVAILABLE',
+        'TIMEOUT',
+        'RATE_LIMITED',
+        'MALFORMED_RESPONSE',
+        'ERROR',
+      ],
+      required: true,
+    },
+    errorCategory: {
+      type: String,
+      enum: [
+        'NONE',
+        'UNAVAILABLE',
+        'TIMEOUT',
+        'RATE_LIMITED',
+        'MALFORMED_RESPONSE',
+        'INTERNAL_ERROR',
+      ],
+      required: true,
+    },
+  },
+  {
+    _id: false,
+    strict: 'throw',
+  },
+);
+
+const scanSchema = new Schema(
+  {
+    scanId: {
+      type: String,
+      required: true,
+      trim: true,
+      validate: {
+        validator: (value: string) => UUID_V4_REGEX.test(value),
+        message: 'scanId must be a valid UUID v4',
+      },
+    },
+    firebaseUid: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 1,
+    },
+    scanType: {
+      type: String,
+      enum: ['URL', 'MESSAGE', 'FILE'],
+      required: true,
+    },
+    verdict: {
+      type: String,
+      enum: ['SAFE', 'MALICIOUS', 'SUSPICIOUS', 'INCONCLUSIVE'],
+      required: true,
+    },
+    assessmentLevel: {
+      type: String,
+      enum: [
+        'INSUFFICIENT_EVIDENCE',
+        'LOW_COVERAGE',
+        'MODERATE_COVERAGE',
+        'HIGH_COVERAGE',
+      ],
+      required: true,
+    },
+    target: {
+      type: sanitizedTargetSchema,
+      required: true,
+    },
+    evidenceCount: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: {
+        validator: Number.isInteger,
+        message: 'evidenceCount must be a non-negative integer',
+      },
+      default: 0,
+    },
+    providerStatus: {
+      type: [providerStatusSchema],
+      default: [],
+    },
+    appliedRules: {
+      type: [String],
+      default: [],
+    },
+    explanation: {
+      type: String,
+      required: true,
+      maxlength: 1000,
+    },
+    createdAt: {
+      type: Date,
+      required: true,
+      default: () => new Date(),
+    },
+    expiresAt: {
+      type: Date,
+      required: true,
+      validate: {
+        validator(this: { createdAt?: Date }, value: Date) {
+          if (!(value instanceof Date) || Number.isNaN(value.getTime())) {
+            return false;
+          }
+          if (
+            !(this.createdAt instanceof Date) ||
+            Number.isNaN(this.createdAt.getTime())
+          ) {
+            return false;
+          }
+          return value.getTime() === this.createdAt.getTime() + SCAN_RETENTION_MS;
+        },
+        message: `expiresAt must equal createdAt + ${SCAN_RETENTION_DAYS} days`,
+      },
+    },
+  },
+  {
+    versionKey: false,
+    strict: 'throw',
+  },
+);
+
+scanSchema.index({ scanId: 1 }, { unique: true });
+scanSchema.index({ firebaseUid: 1, createdAt: -1, _id: -1 });
+scanSchema.index({ firebaseUid: 1, verdict: 1, createdAt: -1 });
+scanSchema.index({ firebaseUid: 1, scanType: 1, createdAt: -1 });
+scanSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+export type ScanDocument = InferSchemaType<typeof scanSchema>;
+
+export const ScanModel =
+  (mongoose.models.Scan as mongoose.Model<ScanDocument> | undefined) ??
+  mongoose.model<ScanDocument>('Scan', scanSchema);
