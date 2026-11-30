@@ -2,6 +2,7 @@ import { Router } from 'express';
 import type { Model } from 'mongoose';
 import type { VerifyIdTokenFn } from '../middleware/auth.middleware.js';
 import type { UserDocument } from '../models/user.model.js';
+import type { AIExplanationService } from '../services/ai/aiExplanation.service.js';
 import type { ScanApplicationService } from '../services/threat/scanApplication.service.js';
 import { createHealthRouter } from './health.routes.js';
 import { createScanRouter } from './scan.routes.js';
@@ -19,10 +20,13 @@ export interface ApiRouterOptions {
     | 'deleteScan'
     | 'deleteAllScans'
   >;
+  aiExplanationService?: Pick<AIExplanationService, 'explainScan'>;
   scanRateLimitWindowMs?: number;
   scanRateLimitMax?: number;
   bulkDeleteRateLimitWindowMs?: number;
   bulkDeleteRateLimitMax?: number;
+  explainRateLimitWindowMs?: number;
+  explainRateLimitMax?: number;
 }
 
 export function createApiV1Router(options: ApiRouterOptions = {}): Router {
@@ -44,10 +48,13 @@ export function createApiV1Router(options: ApiRouterOptions = {}): Router {
         verifyTokenFn: options.verifyTokenFn,
         userModel: options.userModel,
         scanApplicationService: options.scanApplicationService,
+        aiExplanationService: options.aiExplanationService,
         scanRateLimitWindowMs: options.scanRateLimitWindowMs,
         scanRateLimitMax: options.scanRateLimitMax,
         bulkDeleteRateLimitWindowMs: options.bulkDeleteRateLimitWindowMs,
         bulkDeleteRateLimitMax: options.bulkDeleteRateLimitMax,
+        explainRateLimitWindowMs: options.explainRateLimitWindowMs,
+        explainRateLimitMax: options.explainRateLimitMax,
       }),
     );
   }

@@ -74,3 +74,46 @@ flowchart LR
 ### 8. How should scan ownership be enforced?
 **Recommendation:** **Token-derived `firebaseUid` in every query predicate, never client-supplied IDs, returning `404 SCAN_002` on mismatch.**
 - **Reasoning:** `req.account.uid` is populated exclusively from verified Firebase ID tokens (`checkRevoked: true`) + active MongoDB user verification (`createRequireActiveAccount`). Every read and delete query filters by `{ scanId, firebaseUid: req.account.uid }` (or `{ firebaseUid: req.account.uid }`). Returning `404` instead of `403` when a `scanId` belongs to another user prevents IDOR existence probing.
+
+---
+
+## 4. AI Threat Explanation Engine (Milestone 1.6)
+
+`POST /api/v1/scans/:scanId/explain` converts persisted deterministic scan results into user-friendly explanations while keeping verdict calculation, credentials, and raw URLs isolated from external AI providers.
+
+### Architecture & Failover Chain
+1. **Primary Provider (`gemini`):** `GeminiExplanationProvider` (`POST .../models/{model}:generateContent`, `x-goog-api-key` header, `responseMimeType: 'application/json'`, strict `responseSchema`, no tools or browsing).
+2. **Secondary Provider (`groq`):** `GroqExplanationProvider` (`POST .../chat/completions`, `Authorization: Bearer` header, `response_format: { type: 'json_object' }`, no tools or browsing).
+3. **Deterministic Fallback (`deterministic-template`):** Built locally inside `AIExplanationService` when both providers are disabled, fail, time out, fail completion/schema checks, or contradict the authoritative verdict.
+
+### Environment Variables (Disabled by Default)
+All AI provider keys are backend-only and never exposed to clients, URLs, logs, or HTTP error responses:
+- `GEMINI_ENABLED=false` (when `true`, `GEMINI_API_KEY` is required)
+- `GEMINI_MODEL=gemini-2.5-flash`
+- `GROQ_ENABLED=false` (when `true`, `GROQ_API_KEY` is required)
+- `GROQ_MODEL=llama-3.3-70b-versatile`
+- `AI_EXPLANATION_TIMEOUT_MS=8000` (integer `500..30000`)
+
+In `NODE_ENV=production`, `createApp` rejects injected `aiExplanationService`, injected `aiExplanationProviders`, and non-default AI explanation rate-limit overrides (`5 req / 60s`), constructing enabled providers exclusively from validated environment configuration. When both `GEMINI_ENABLED` and `GROQ_ENABLED` are `false`, the backend starts cleanly and serves deterministic fallback explanations.
+
+### Input Minimization, Sanitization & Prompt-Injection Isolation
+- **Excluded fields:** `sanitizedUrl`, `hostname`, `indicatorValue`, `firebaseUid`, `email`, credentials, raw messages, and uploaded files are never sent to AI providers.
+- **Sanitization & size limits:** Input builder strips ASCII control characters (`[\u0000-\u001f\u007f]`), normalizes whitespace, and enforces bounded sizes (`64` chars per metadata field, `160` chars per rule description, `240` chars per evidence summary, max `5` evidence items, max `8` applied rules, max `10` provider statuses, and `3000` total serialized input chars). This is ASCII control-character sanitization and truncation—not complete Unicode normalization/sanitization.
+- **Untrusted data boundary:** Minimized telemetry is sent as JSON in the user message (`contents` / `user` role) with system instructions prohibiting tool calls, browsing, instruction-following inside telemetry strings, and verdict overrides.
+
+### Verdict Authority, Response Limits & Completion Validation
+- **Authoritative verdict & risk level:** `verdict` and `riskLevel` (`SAFE → LOW`, `SUSPICIOUS → MEDIUM`, `MALICIOUS → HIGH`, `INCONCLUSIVE → UNKNOWN`) are owned exclusively by the backend.
+- **Streaming & completion guards:** Both adapters enforce a **`32,768`-byte** streaming response limit (`readBoundedText`, cancelling the stream reader on limit exceedance or stream errors), make a single attempt per request (no internal retries on `429`, `5xx`, or network failures), reject `promptFeedback.blockReason` and non-`STOP` `finishReason` in Gemini, and require `finish_reason === 'stop'` in Groq.
+- **Strict schema & contradiction checks:** Parsed JSON must pass `aiProviderStructuredOutputSchema` (`.strict()`, rejecting extra fields such as AI-generated `verdict` or `riskLevel`) and `contradictsAuthoritativeVerdict` before being returned.
+
+### Timeout, Client Cancellation & Evidence Expiry
+- **Timeout vs. normal failure vs. client cancellation:**
+  - **Provider timeout (`AI_EXPLANATION_TIMEOUT_MS`):** Classified as `AIProviderTimeoutError` in the provider adapter (including mid-stream), triggering failover to the next provider or deterministic fallback.
+  - **Normal provider failure:** HTTP errors, network/stream failures, blocked/truncated completions, and invalid JSON/schema trigger failover or deterministic fallback without leaking upstream payloads or API keys.
+  - **Client disconnect cancellation:** `explainScanById` registers `res.once('close', ...)` before `getScanDetails`. External cancellation propagates `AbortError`, suppresses response writes, and stops immediately without invoking secondary providers or deterministic fallback.
+- **Expired evidence retention:** When `evidenceRetentionExpired` is `true`, detailed evidence is absent (`evidenceSummary: []`, `evidenceCount: 0`) and `retentionNote` explicitly instructs the AI (and deterministic fallback) to state that detailed evidence has expired without inventing findings.
+
+### Known Limitations
+- **Process-local rate limiting:** `createExplainRateLimiter` uses `express-rate-limit`'s default `MemoryStore`; quotas (`5 req / 60s` per UID) are enforced per backend instance and are not shared globally across horizontally scaled instances.
+- **Heuristic contradiction detection:** `contradictsAuthoritativeVerdict` uses regex patterns on `summary` and `keyFindings`, which is heuristic rather than full semantic verification (though backend `verdict` and `riskLevel` remain authoritative regardless).
+- **Mocked provider verification:** All Gemini and Groq provider/API tests run against deterministic mocked `fetch` responses; no live-provider E2E verification has been executed.

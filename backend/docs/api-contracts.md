@@ -45,6 +45,7 @@ Every `/api/v1/scans*` endpoint requires:
 | `POST` | `/api/v1/scans/url` | Bearer + Verified Email + Active Account | **5 req / min / user** (+ global `RATE_001`) | Validate URL, run `UrlScanService`, atomically persist scan & evidence, return result |
 | `GET` | `/api/v1/scans` | Bearer + Verified Email + Active Account | Global `RATE_001` (100 req / min) | List authenticated user's paginated scan history |
 | `GET` | `/api/v1/scans/:scanId` | Bearer + Verified Email + Active Account | Global `RATE_001` (100 req / min) | Get single scan detail + non-expired detailed evidence |
+| `POST` | `/api/v1/scans/:scanId/explain` | Bearer + Verified Email + Active Account | **5 req / 60s / user** (+ global `RATE_001`) | Generate AI or deterministic fallback explanation for a persisted scan |
 | `DELETE` | `/api/v1/scans/:scanId` | Bearer + Verified Email + Active Account | Global `RATE_001` (100 req / min) | Delete single scan and its detailed evidence (`404 SCAN_002` if missing/non-owned) |
 | `DELETE` | `/api/v1/scans` | Bearer + Verified Email + Active Account | **2 req / 5 min / user** (+ global `RATE_001`) | Delete all scan history & detailed evidence for authenticated user |
 
@@ -276,6 +277,53 @@ This guarantees both strict tenant isolation and immediate hiding of expired sca
   }
 }
 ```
+
+---
+
+### F. `POST /api/v1/scans/:scanId/explain` — Generate AI Threat Explanation
+
+Generates a human-readable security explanation for an existing persisted scan using minimized, untrusted telemetry.
+
+- **Middleware Order:**
+  1. `authenticate` (Firebase ID token verification with `checkRevoked: true`)
+  2. `requireVerifiedEmail`
+  3. `requireActiveAccount`
+  4. `createExplainRateLimiter` (fail-closed per-UID `MemoryStore` limiter: **5 requests / 60 seconds**, `RATE_001`)
+  5. `validateParams(scanIdParamsSchema)` (strict UUID v4 validation, `VAL_001`)
+  6. `controller.explainScanById`
+- **Request:** No request body is required or used; `:scanId` (UUID v4) is the only client parameter.
+- **Ownership & Expiry (`404 SCAN_002`):** Retrieves the scan via `getScanDetails(req.account.uid, scanId)`. Missing, expired (past 90-day scan retention), or non-owned scans return an identical `404 SCAN_002` without invoking any AI provider.
+- **Provider Failover & Fallback:** Executes **Gemini primary → Groq secondary → deterministic template (`deterministic-template`)**. When both AI providers are disabled (`GEMINI_ENABLED=false`, `GROQ_ENABLED=false`), fail, time out, return invalid/blocked completions, or contradict the authoritative verdict, the endpoint returns `200 OK` using the deterministic fallback template.
+- **Backend Verdict Authority:** `verdict` and `riskLevel` (`SAFE → LOW`, `SUSPICIOUS → MEDIUM`, `MALICIOUS → HIGH`, `INCONCLUSIVE → UNKNOWN`) are derived exclusively from the persisted backend scan result. AI output only supplies `explanation` (`summary`, `keyFindings`, `recommendedActions`, `limitations`) and cannot override `verdict` or `riskLevel`.
+- **Evidence Expiry Disclosure:** When `evidenceRetentionExpired` is `true` (30-day evidence window elapsed), expired evidence details are absent (`evidenceSummary: []`, `evidenceCount: 0`) and both AI input and deterministic fallback explicitly disclose that only the retained scan summary is available.
+- **Client Disconnect Cancellation:** Registers `res.once('close', ...)` before database retrieval and propagates `AbortSignal` into `getScanDetails` checks and `AIExplanationService.explainScan`. Client disconnection aborts in-flight AI work without invoking secondary providers or deterministic fallback, and suppresses writes on closed responses.
+- **Success Response (`200 OK`):**
+
+```json
+{
+  "success": true,
+  "data": {
+    "scanId": "c2f8f8a4-5e43-4d7c-99b6-1e8d64c24d90",
+    "verdict": "MALICIOUS",
+    "riskLevel": "HIGH",
+    "generatedBy": "ai",
+    "providerName": "gemini",
+    "generatedAt": "2026-11-30T14:30:00.000Z",
+    "explanation": {
+      "summary": "Multiple security signals indicate this scanned target is malicious.",
+      "keyFindings": [
+        "Threat intelligence reported high-severity phishing indicators."
+      ],
+      "recommendedActions": [
+        "Do not open this target or submit any credentials or personal information."
+      ],
+      "limitations": "Explanation summarizes retained provider telemetry only."
+    }
+  }
+}
+```
+
+  When deterministic fallback is used, `generatedBy` is `"fallback"` and `providerName` is `"deterministic-template"`.
 
 ---
 

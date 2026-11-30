@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
 import { UrlValidationError } from '../domain/threat/urlValidator.js';
+import type { AIExplanationService } from '../services/ai/aiExplanation.service.js';
 import type { ScanApplicationService } from '../services/threat/scanApplication.service.js';
 import { AppError } from '../utils/appError.js';
 
@@ -61,6 +62,7 @@ export function createScanController(
     | 'deleteScan'
     | 'deleteAllScans'
   >,
+  aiExplanationService?: Pick<AIExplanationService, 'explainScan'>,
 ) {
   return {
     async scanUrl(
@@ -241,6 +243,101 @@ export function createScanController(
         });
       } catch (err) {
         next(err);
+      }
+    },
+
+    async explainScanById(
+      req: Request,
+      res: Response,
+      next: NextFunction,
+    ): Promise<void> {
+      const uid = req.account?.uid;
+      if (!uid) {
+        next(new AppError('AUTH_001', 'Authentication required', 401));
+        return;
+      }
+
+      if (!aiExplanationService) {
+        next(
+          new AppError(
+            'INTERNAL_001',
+            'AI explanation service is not configured',
+            503,
+          ),
+        );
+        return;
+      }
+
+      const abortController = new AbortController();
+      const onResponseClose = (): void => {
+        if (!res.writableEnded) {
+          abortController.abort('Client disconnected');
+        }
+      };
+
+      res.once('close', onResponseClose);
+
+      try {
+        if (
+          abortController.signal.aborted ||
+          res.writableEnded ||
+          res.destroyed
+        ) {
+          return;
+        }
+
+        const { scanId } = (res.locals.validatedParams ??
+          scanIdParamsSchema.parse(req.params ?? {})) as z.infer<
+          typeof scanIdParamsSchema
+        >;
+
+        const detail = await scanApplicationService.getScanDetails(uid, scanId);
+
+        if (
+          abortController.signal.aborted ||
+          res.writableEnded ||
+          res.destroyed
+        ) {
+          return;
+        }
+
+        if (!detail) {
+          throw new AppError('SCAN_002', 'Scan not found', 404);
+        }
+
+        const explanation = await aiExplanationService.explainScan(
+          detail,
+          abortController.signal,
+        );
+
+        if (
+          abortController.signal.aborted ||
+          res.writableEnded ||
+          res.destroyed
+        ) {
+          return;
+        }
+
+        res.status(200).json({
+          success: true,
+          data: explanation,
+        });
+      } catch (err) {
+        if (
+          abortController.signal.aborted ||
+          res.writableEnded ||
+          res.destroyed
+        ) {
+          return;
+        }
+
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+
+        next(err);
+      } finally {
+        res.removeListener('close', onResponseClose);
       }
     },
   };

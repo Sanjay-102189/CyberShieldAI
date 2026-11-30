@@ -24,6 +24,7 @@ import {
   validateQuery,
 } from '../middleware/validate.middleware.js';
 import { UserModel, type UserDocument } from '../models/user.model.js';
+import type { AIExplanationService } from '../services/ai/aiExplanation.service.js';
 import type { ScanApplicationService } from '../services/threat/scanApplication.service.js';
 import { AppError } from '../utils/appError.js';
 
@@ -31,6 +32,8 @@ export const SCAN_URL_RATE_LIMIT_WINDOW_MS = 60_000;
 export const SCAN_URL_RATE_LIMIT_MAX = 5;
 export const BULK_DELETE_RATE_LIMIT_WINDOW_MS = 300_000;
 export const BULK_DELETE_RATE_LIMIT_MAX = 2;
+export const AI_EXPLAIN_RATE_LIMIT_WINDOW_MS = 60_000;
+export const AI_EXPLAIN_RATE_LIMIT_MAX = 5;
 
 export interface ScanRouterOptions {
   verifyTokenFn?: VerifyIdTokenFn;
@@ -43,10 +46,13 @@ export interface ScanRouterOptions {
     | 'deleteScan'
     | 'deleteAllScans'
   >;
+  aiExplanationService?: Pick<AIExplanationService, 'explainScan'>;
   scanRateLimitWindowMs?: number;
   scanRateLimitMax?: number;
   bulkDeleteRateLimitWindowMs?: number;
   bulkDeleteRateLimitMax?: number;
+  explainRateLimitWindowMs?: number;
+  explainRateLimitMax?: number;
 }
 
 export function validateScanRateLimitConfig(
@@ -152,12 +158,34 @@ export function createBulkDeleteRateLimiter(options?: {
   });
 }
 
+export function createExplainRateLimiter(options?: {
+  windowMs?: number;
+  max?: number;
+}) {
+  const { windowMs, max } = validateScanRateLimitConfig(
+    options?.windowMs,
+    options?.max,
+    {
+      windowMs: AI_EXPLAIN_RATE_LIMIT_WINDOW_MS,
+      max: AI_EXPLAIN_RATE_LIMIT_MAX,
+    },
+  );
+  return createPerUserRateLimiter({
+    windowMs,
+    max,
+    message: 'Too many AI explanation requests, please try again later.',
+  });
+}
+
 export function createScanRouter(options: ScanRouterOptions): Router {
   const router = Router();
   const userModel = options.userModel ?? UserModel;
   const authenticate = createAuthMiddleware(options.verifyTokenFn);
   const requireActiveAccount = createRequireActiveAccount(userModel);
-  const controller = createScanController(options.scanApplicationService);
+  const controller = createScanController(
+    options.scanApplicationService,
+    options.aiExplanationService,
+  );
   const scanUrlRateLimiter = createScanUrlRateLimiter({
     windowMs: options.scanRateLimitWindowMs,
     max: options.scanRateLimitMax,
@@ -165,6 +193,10 @@ export function createScanRouter(options: ScanRouterOptions): Router {
   const bulkDeleteRateLimiter = createBulkDeleteRateLimiter({
     windowMs: options.bulkDeleteRateLimitWindowMs,
     max: options.bulkDeleteRateLimitMax,
+  });
+  const explainRateLimiter = createExplainRateLimiter({
+    windowMs: options.explainRateLimitWindowMs,
+    max: options.explainRateLimitMax,
   });
 
   router.post(
@@ -193,6 +225,16 @@ export function createScanRouter(options: ScanRouterOptions): Router {
     requireActiveAccount,
     validateParams(scanIdParamsSchema),
     controller.getScanById,
+  );
+
+  router.post(
+    '/:scanId/explain',
+    authenticate,
+    requireVerifiedEmail,
+    requireActiveAccount,
+    ...explainRateLimiter,
+    validateParams(scanIdParamsSchema),
+    controller.explainScanById,
   );
 
   router.delete(

@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import type { Model } from 'mongoose';
 import type { AppEnv } from './config/env.js';
+import type { AIExplanationProvider } from './domain/ai/aiProvider.interface.js';
 import type { ThreatIntelProvider } from './domain/threat/threatProvider.interface.js';
 import type { VerifyIdTokenFn } from './middleware/auth.middleware.js';
 import { globalErrorHandler } from './middleware/errorHandler.js';
@@ -15,12 +16,17 @@ import {
 } from './repositories/scan.repository.js';
 import { createApiV1Router } from './routes/index.js';
 import {
+  AI_EXPLAIN_RATE_LIMIT_MAX,
+  AI_EXPLAIN_RATE_LIMIT_WINDOW_MS,
   BULK_DELETE_RATE_LIMIT_MAX,
   BULK_DELETE_RATE_LIMIT_WINDOW_MS,
   SCAN_URL_RATE_LIMIT_MAX,
   SCAN_URL_RATE_LIMIT_WINDOW_MS,
   validateScanRateLimitConfig,
 } from './routes/scan.routes.js';
+import { AIExplanationService } from './services/ai/aiExplanation.service.js';
+import { GeminiExplanationProvider } from './services/ai/geminiProvider.js';
+import { GroqExplanationProvider } from './services/ai/groqProvider.js';
 import { MockThreatIntelProvider } from './services/threat/mockThreatProvider.js';
 import {
   ProviderQuotaCache,
@@ -47,10 +53,16 @@ export interface CreateAppOptions {
     | 'deleteScan'
     | 'deleteAllScans'
   >;
+  aiExplanationProviders?: readonly AIExplanationProvider[];
+  aiExplanationService?: Pick<AIExplanationService, 'explainScan'>;
+  geminiFetchFn?: typeof fetch;
+  groqFetchFn?: typeof fetch;
   scanRateLimitWindowMs?: number;
   scanRateLimitMax?: number;
   bulkDeleteRateLimitWindowMs?: number;
   bulkDeleteRateLimitMax?: number;
+  explainRateLimitWindowMs?: number;
+  explainRateLimitMax?: number;
 }
 
 function buildVirusTotalProvider(
@@ -145,6 +157,80 @@ function resolveScanApplicationService(
   });
 }
 
+function buildAIExplanationProviders(
+  env: AppEnv,
+  options: CreateAppOptions,
+): AIExplanationProvider[] {
+  const providers: AIExplanationProvider[] = [];
+
+  if (env.GEMINI_ENABLED) {
+    if (!env.GEMINI_API_KEY.trim()) {
+      throw new Error(
+        'GEMINI_API_KEY is required when GEMINI_ENABLED is true',
+      );
+    }
+    providers.push(
+      new GeminiExplanationProvider({
+        apiKey: env.GEMINI_API_KEY,
+        model: env.GEMINI_MODEL,
+        timeoutMs: env.AI_EXPLANATION_TIMEOUT_MS,
+        fetchFn: options.geminiFetchFn,
+      }),
+    );
+  }
+
+  if (env.GROQ_ENABLED) {
+    if (!env.GROQ_API_KEY.trim()) {
+      throw new Error('GROQ_API_KEY is required when GROQ_ENABLED is true');
+    }
+    providers.push(
+      new GroqExplanationProvider({
+        apiKey: env.GROQ_API_KEY,
+        model: env.GROQ_MODEL,
+        timeoutMs: env.AI_EXPLANATION_TIMEOUT_MS,
+        fetchFn: options.groqFetchFn,
+      }),
+    );
+  }
+
+  return providers;
+}
+
+function resolveAIExplanationService(
+  env: AppEnv,
+  options: CreateAppOptions,
+): Pick<AIExplanationService, 'explainScan'> {
+  if (env.NODE_ENV === 'production') {
+    if (options.aiExplanationService) {
+      throw new Error(
+        'Production environment does not permit injected aiExplanationService',
+      );
+    }
+    if (options.aiExplanationProviders !== undefined) {
+      throw new Error(
+        'Production environment does not permit injected aiExplanationProviders',
+      );
+    }
+
+    const providers = buildAIExplanationProviders(env, options);
+    return new AIExplanationService({
+      providers,
+      providerTimeoutMs: env.AI_EXPLANATION_TIMEOUT_MS,
+    });
+  }
+
+  if (options.aiExplanationService) {
+    return options.aiExplanationService;
+  }
+
+  const providers =
+    options.aiExplanationProviders ?? buildAIExplanationProviders(env, options);
+  return new AIExplanationService({
+    providers,
+    providerTimeoutMs: env.AI_EXPLANATION_TIMEOUT_MS,
+  });
+}
+
 function validateProductionRateLimitOverrides(
   env: AppEnv,
   options: CreateAppOptions,
@@ -161,6 +247,15 @@ function validateProductionRateLimitOverrides(
       max: BULK_DELETE_RATE_LIMIT_MAX,
     },
   );
+  const { windowMs: explainWindowMs, max: explainMax } =
+    validateScanRateLimitConfig(
+      options.explainRateLimitWindowMs,
+      options.explainRateLimitMax,
+      {
+        windowMs: AI_EXPLAIN_RATE_LIMIT_WINDOW_MS,
+        max: AI_EXPLAIN_RATE_LIMIT_MAX,
+      },
+    );
 
   if (env.NODE_ENV === 'production') {
     if (
@@ -180,12 +275,22 @@ function validateProductionRateLimitOverrides(
         `Production environment enforces fixed bulk-delete rate limits (${BULK_DELETE_RATE_LIMIT_MAX} requests per ${BULK_DELETE_RATE_LIMIT_WINDOW_MS}ms)`,
       );
     }
+
+    if (
+      explainWindowMs !== AI_EXPLAIN_RATE_LIMIT_WINDOW_MS ||
+      explainMax !== AI_EXPLAIN_RATE_LIMIT_MAX
+    ) {
+      throw new RangeError(
+        `Production environment enforces fixed AI explanation rate limits (${AI_EXPLAIN_RATE_LIMIT_MAX} requests per ${AI_EXPLAIN_RATE_LIMIT_WINDOW_MS}ms)`,
+      );
+    }
   }
 }
 
 export function createApp(env: AppEnv, options: CreateAppOptions = {}): Express {
   const app = express();
   const scanApplicationService = resolveScanApplicationService(env, options);
+  const aiExplanationService = resolveAIExplanationService(env, options);
   validateProductionRateLimitOverrides(env, options);
 
   app.disable('x-powered-by');
@@ -235,10 +340,13 @@ export function createApp(env: AppEnv, options: CreateAppOptions = {}): Express 
       verifyTokenFn: options.verifyTokenFn,
       userModel: options.userModel,
       scanApplicationService,
+      aiExplanationService,
       scanRateLimitWindowMs: options.scanRateLimitWindowMs,
       scanRateLimitMax: options.scanRateLimitMax,
       bulkDeleteRateLimitWindowMs: options.bulkDeleteRateLimitWindowMs,
       bulkDeleteRateLimitMax: options.bulkDeleteRateLimitMax,
+      explainRateLimitWindowMs: options.explainRateLimitWindowMs,
+      explainRateLimitMax: options.explainRateLimitMax,
     }),
   );
 
