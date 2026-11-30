@@ -22,9 +22,14 @@ import {
   validateScanRateLimitConfig,
 } from './routes/scan.routes.js';
 import { MockThreatIntelProvider } from './services/threat/mockThreatProvider.js';
+import {
+  ProviderQuotaCache,
+  QuotaCachedThreatProvider,
+} from './services/threat/providerQuotaCache.js';
 import type { ScanApplicationRepository } from './services/threat/scanApplication.service.js';
 import { ScanApplicationService } from './services/threat/scanApplication.service.js';
 import { UrlScanService } from './services/threat/urlScan.service.js';
+import { VirusTotalProvider } from './services/threat/virusTotalProvider.js';
 import { AppError } from './utils/appError.js';
 
 export interface CreateAppOptions {
@@ -32,6 +37,7 @@ export interface CreateAppOptions {
   verifyTokenFn?: VerifyIdTokenFn;
   userModel?: Model<UserDocument>;
   scanProviders?: readonly ThreatIntelProvider[];
+  virusTotalFetchFn?: typeof fetch;
   scanRepository?: ScanApplicationRepository;
   scanApplicationService?: Pick<
     ScanApplicationService,
@@ -45,6 +51,28 @@ export interface CreateAppOptions {
   scanRateLimitMax?: number;
   bulkDeleteRateLimitWindowMs?: number;
   bulkDeleteRateLimitMax?: number;
+}
+
+function buildVirusTotalProvider(
+  env: AppEnv,
+  fetchFn?: typeof fetch,
+): ThreatIntelProvider {
+  if (!env.VIRUSTOTAL_API_KEY.trim()) {
+    throw new Error(
+      'VIRUSTOTAL_API_KEY is required when VIRUSTOTAL_ENABLED is true',
+    );
+  }
+
+  const vtProvider = new VirusTotalProvider({
+    apiKey: env.VIRUSTOTAL_API_KEY,
+    fetchFn,
+  });
+  const quotaCache = new ProviderQuotaCache({
+    rpmLimit: env.VIRUSTOTAL_RPM_LIMIT,
+    dailyLimit: env.VIRUSTOTAL_DAILY_LIMIT,
+    cacheTtlMs: env.VIRUSTOTAL_CACHE_TTL_MS,
+  });
+  return new QuotaCachedThreatProvider(vtProvider, quotaCache);
 }
 
 function resolveScanApplicationService(
@@ -65,25 +93,33 @@ function resolveScanApplicationService(
       );
     }
 
-    if (options.scanProviders === undefined || options.scanProviders.length === 0) {
-      throw new Error(
-        'Production environment requires explicitly configured real threat intelligence providers',
-      );
+    let providers: readonly ThreatIntelProvider[];
+    if (options.scanProviders !== undefined) {
+      if (options.scanProviders.length === 0) {
+        throw new Error(
+          'Production environment requires explicitly configured real threat intelligence providers',
+        );
+      }
+      if (
+        options.scanProviders.some(
+          (provider) => provider instanceof MockThreatIntelProvider,
+        )
+      ) {
+        throw new Error(
+          'MockThreatIntelProvider is not permitted in production',
+        );
+      }
+      providers = options.scanProviders;
+    } else {
+      if (!env.VIRUSTOTAL_ENABLED) {
+        throw new Error(
+          'Production environment requires explicitly configured real threat intelligence providers',
+        );
+      }
+      providers = [buildVirusTotalProvider(env, options.virusTotalFetchFn)];
     }
 
-    if (
-      options.scanProviders.some(
-        (provider) => provider instanceof MockThreatIntelProvider,
-      )
-    ) {
-      throw new Error(
-        'MockThreatIntelProvider is not permitted in production',
-      );
-    }
-
-    const urlScanService = new UrlScanService({
-      providers: options.scanProviders,
-    });
+    const urlScanService = new UrlScanService({ providers });
     const scanRepository =
       options.scanRepository ?? new MongooseScanRepository();
     return new ScanApplicationService({
@@ -96,7 +132,11 @@ function resolveScanApplicationService(
     return options.scanApplicationService;
   }
 
-  const providers = options.scanProviders ?? [new MockThreatIntelProvider()];
+  const providers =
+    options.scanProviders ??
+    (env.VIRUSTOTAL_ENABLED
+      ? [buildVirusTotalProvider(env, options.virusTotalFetchFn)]
+      : [new MockThreatIntelProvider()]);
   const urlScanService = new UrlScanService({ providers });
   const scanRepository = options.scanRepository ?? new MongooseScanRepository();
   return new ScanApplicationService({

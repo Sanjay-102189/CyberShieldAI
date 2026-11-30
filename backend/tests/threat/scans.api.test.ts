@@ -1569,6 +1569,140 @@ describe('POST /api/v1/scans/url HTTP API integration', () => {
       ).toThrow(RangeError);
     });
 
+    it('wires VirusTotalProvider with QuotaCachedThreatProvider in production when VIRUSTOTAL_ENABLED=true and valid key is provided', async () => {
+      const vtApiKey = 'vt-prod-secret-key-999';
+      const vtProdEnv = parseEnv({
+        MONGODB_URI: 'mongodb://localhost:27017/cybershield_prod',
+        NODE_ENV: 'production',
+        VIRUSTOTAL_ENABLED: 'true',
+        VIRUSTOTAL_API_KEY: vtApiKey,
+        VIRUSTOTAL_RPM_LIMIT: '3',
+        VIRUSTOTAL_DAILY_LIMIT: '400',
+        VIRUSTOTAL_CACHE_TTL_MS: '900000',
+      });
+
+      const vtFetch = vi.fn<typeof fetch>(async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              attributes: {
+                last_analysis_stats: {
+                  malicious: 0,
+                  suspicious: 0,
+                  harmless: 65,
+                  undetected: 5,
+                },
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+      const vtApp = createApp(vtProdEnv, {
+        verifyTokenFn,
+        userModel,
+        scanRepository: scanRepo,
+        virusTotalFetchFn: vtFetch,
+      });
+
+      const vtServer = await new Promise<ReturnType<typeof vtApp.listen>>(
+        (resolve) => {
+          const s = vtApp.listen(0, '127.0.0.1', () => resolve(s));
+        },
+      );
+      const addr = vtServer.address() as AddressInfo;
+      const vtScanUrl = `http://127.0.0.1:${addr.port}/api/v1/scans/url`;
+
+      try {
+        // First scan hits mocked VirusTotal fetch
+        const res1 = await fetch(vtScanUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer token-active-1',
+          },
+          body: JSON.stringify({ url: 'https://vt-clean.example/' }),
+        });
+        const text1 = await res1.text();
+        expect(res1.status).toBe(201);
+        expect(JSON.parse(text1).data.verdict).toBe('SAFE');
+        expect(text1).not.toContain(vtApiKey);
+        expect(vtFetch).toHaveBeenCalledTimes(1);
+
+        // Repeat scan for same URL is served by QuotaCachedThreatProvider cache
+        const res2 = await fetch(vtScanUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer token-active-1',
+          },
+          body: JSON.stringify({ url: 'https://vt-clean.example/' }),
+        });
+        expect(res2.status).toBe(201);
+        expect(vtFetch).toHaveBeenCalledTimes(1);
+
+        // 2 more distinct URLs hit VT (total 3 = RPM limit), 4th distinct URL is locally rate-limited (INCONCLUSIVE)
+        await fetch(vtScanUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer token-active-1',
+          },
+          body: JSON.stringify({ url: 'https://vt-2.example/' }),
+        });
+        await fetch(vtScanUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer token-active-1',
+          },
+          body: JSON.stringify({ url: 'https://vt-3.example/' }),
+        });
+        const res5 = await fetch(vtScanUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: 'Bearer token-active-1',
+          },
+          body: JSON.stringify({ url: 'https://vt-4.example/' }),
+        });
+        const body5 = (await res5.json()) as {
+          data: {
+            verdict: string;
+            providerStatus: Array<{ queryStatus: string }>;
+          };
+        };
+        expect(res5.status).toBe(201);
+        expect(body5.data.verdict).toBe('INCONCLUSIVE');
+        expect(body5.data.providerStatus[0]?.queryStatus).toBe('RATE_LIMITED');
+        expect(vtFetch).toHaveBeenCalledTimes(3);
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          vtServer.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
+    });
+
+    it('fails startup when VIRUSTOTAL_ENABLED=true without VIRUSTOTAL_API_KEY', () => {
+      const invalidVtEnv = {
+        ...parseEnv({
+          MONGODB_URI: 'mongodb://localhost:27017/cybershield_test',
+          NODE_ENV: 'test',
+        }),
+        VIRUSTOTAL_ENABLED: true,
+        VIRUSTOTAL_API_KEY: '',
+      };
+
+      expect(() =>
+        createApp(invalidVtEnv, {
+          verifyTokenFn,
+          userModel,
+          scanRepository: scanRepo,
+        }),
+      ).toThrow(/VIRUSTOTAL_API_KEY is required/);
+    });
+
     it('returns sanitized 500 SRV_001 when single or bulk deletion fails in database', async () => {
       scanRepo.setFailNextDelete(true);
       const singleErrRes = await fetch(`${baseUrl}/api/v1/scans/${SCAN_1}`, {
