@@ -383,4 +383,89 @@ describe('ScanApplicationService', () => {
     });
     expect(deleteAllUserScans).toHaveBeenCalledWith('auth-uid-123');
   });
+
+  it('executes and persists MESSAGE scans, handles persistence failure cleanly, and aborts on cancellation', async () => {
+    const scanMessage = vi.fn(async () => ({
+      scanId: SCAN_ID,
+      scanType: 'MESSAGE' as const,
+      verdict: 'INCONCLUSIVE' as const,
+      assessmentLevel: 'INSUFFICIENT_EVIDENCE' as const,
+      messageSummary: {
+        channel: 'sms' as const,
+        characterLength: 25,
+        extractedUrlCount: 0,
+        scannedUrlCount: 0,
+        malformedOrBlockedUrlCount: 0,
+        detectedCategories: [],
+      },
+      evidenceSummary: [],
+      appliedRules: ['MESSAGE_NO_URLS_OR_INDICATORS'],
+      explanation: 'No URLs or phishing indicators were detected.',
+      providerStatus: [],
+      createdAt: NOW.toISOString(),
+    }));
+
+    const persistMessageScan = vi.fn<ScanRepository['persistMessageScan']>(
+      async (_uid, output) => ({
+        persisted: true as const,
+        scan: {
+          scanId: output.scanId,
+          scanType: output.scanType,
+          verdict: output.verdict,
+          assessmentLevel: output.assessmentLevel,
+          messageSummary: output.messageSummary,
+          evidenceCount: 0,
+          createdAt: output.createdAt,
+          expiresAt: new Date(NOW.getTime() + 90 * 86_400_000).toISOString(),
+          providerStatus: [],
+          appliedRules: output.appliedRules,
+          explanation: output.explanation,
+        },
+      }),
+    );
+
+    const appService = new ScanApplicationService({
+      urlScanService: makeRealUrlScanService('SAFE_CLEAN'),
+      messageScanService: { scanMessage },
+      scanRepository: {
+        persistUrlScan: vi.fn(),
+        persistMessageScan,
+        listUserScans: vi.fn(),
+        findScanWithEvidence: vi.fn(),
+        deleteUserScan: vi.fn(),
+        deleteAllUserScans: vi.fn(),
+      },
+    });
+
+    const ok = await appService.executeAndPersistMessageScan('auth-uid-123', {
+      message: 'Hello, checking in today.',
+      channel: 'sms',
+    });
+    expect(ok.persisted).toBe(true);
+    expect(ok.verdict).toBe('INCONCLUSIVE');
+    expect(persistMessageScan).toHaveBeenCalledTimes(1);
+
+    // Persistence failure returns verdict with persistenceWarning
+    persistMessageScan.mockRejectedValueOnce(
+      new ScanPersistenceError('PERSISTENCE_FAILED', 'DB down'),
+    );
+    const unpersisted = await appService.executeAndPersistMessageScan(
+      'auth-uid-123',
+      { message: 'Hello, checking in today.' },
+    );
+    expect(unpersisted.persisted).toBe(false);
+    expect(unpersisted.verdict).toBe('INCONCLUSIVE');
+
+    // Cancellation prevents persistence
+    const controller = new AbortController();
+    controller.abort('Cancelled');
+    await expect(
+      appService.executeAndPersistMessageScan(
+        'auth-uid-123',
+        { message: 'Hello' },
+        controller.signal,
+      ),
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    expect(persistMessageScan).toHaveBeenCalledTimes(2);
+  });
 });

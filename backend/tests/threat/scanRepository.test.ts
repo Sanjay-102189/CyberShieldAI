@@ -779,4 +779,67 @@ describe('MongooseScanRepository & Atomic Persistence', () => {
     expect(harness.evidences).toHaveLength(1);
     expect(harness.evidences[0]?.firebaseUid).toBe('user-2');
   });
+
+  it('persists MESSAGE scans with messageSummary, strips indicatorValue, and enforces ownership/TTL', async () => {
+    harness.setSessionMode('transaction');
+    const msgScanId = 'aaaaaaaa-1111-4222-8333-444444444444';
+    const createdAt = '2026-11-30T12:00:00.000Z';
+
+    const persisted = await repo.persistMessageScan('user-msg-1', {
+      scanId: msgScanId,
+      scanType: 'MESSAGE',
+      verdict: 'MALICIOUS',
+      assessmentLevel: 'LOW_COVERAGE',
+      messageSummary: {
+        channel: 'sms',
+        characterLength: 120,
+        extractedUrlCount: 1,
+        scannedUrlCount: 1,
+        malformedOrBlockedUrlCount: 0,
+        detectedCategories: ['URGENCY', 'CREDENTIAL_REQUEST'],
+      },
+      evidenceSummary: [
+        {
+          source: 'message-heuristics',
+          origin: 'LOCAL',
+          indicatorType: 'MESSAGE_PATTERN',
+          indicatorValue: 'should-never-persist',
+          severity: 'HIGH',
+          confidence: 'HIGH',
+          reliability: 'HIGH',
+          timestamp: createdAt,
+          explanation: 'Detected phishing combination.',
+        },
+      ],
+      appliedRules: ['MESSAGE_CREDENTIAL_HARVESTING_COMBO'],
+      explanation: 'Malicious phishing message.',
+      providerStatus: [],
+      createdAt,
+    });
+
+    expect(persisted.persisted).toBe(true);
+    expect(persisted.scan.target).toBeUndefined();
+    expect(persisted.scan.messageSummary?.channel).toBe('sms');
+    expect(harness.evidences[0]?.sanitizedIndicatorValue).toBeUndefined();
+
+    const detail = await repo.findScanWithEvidence(
+      'user-msg-1',
+      msgScanId,
+      new Date('2026-12-01T00:00:00.000Z'),
+    );
+    expect(detail?.scan.messageSummary?.detectedCategories).toEqual([
+      'URGENCY',
+      'CREDENTIAL_REQUEST',
+    ]);
+    expect(detail?.evidence[0]?.indicatorValue).toBeUndefined();
+
+    // Non-owner cannot read MESSAGE scan
+    expect(
+      await repo.findScanWithEvidence(
+        'other-user',
+        msgScanId,
+        new Date('2026-12-01T00:00:00.000Z'),
+      ),
+    ).toBeNull();
+  });
 });

@@ -42,6 +42,36 @@ const RULE_DESCRIPTION_MAP: Record<string, string> = {
     'Completed provider results had zero detections but did not meet minimum engine coverage thresholds for SAFE.',
   DUPLICATE_PROVIDER_IDENTITY:
     'Duplicate or invalid provider identities were detected and excluded from consensus.',
+  MESSAGE_CREDENTIAL_REQUEST:
+    'Message requested sensitive credentials, verification codes, or authentication secrets.',
+  MESSAGE_URGENCY_COERCION:
+    'Message used urgency or account-suspension coercion language.',
+  MESSAGE_IMPERSONATION_CLAIM:
+    'Message claimed authority or institutional support identity.',
+  MESSAGE_FINANCIAL_LURE:
+    'Message contained financial reward, refund, or payment transfer lure language.',
+  MESSAGE_SUSPICIOUS_LINK_PATTERN:
+    'Message contained shortened, defanged, or call-to-action phishing link patterns.',
+  MESSAGE_CREDENTIAL_HARVESTING_COMBO:
+    'Message combined active credential harvesting with urgency, impersonation, or external link indicators.',
+  MESSAGE_MULTI_SIGNAL_PHISHING:
+    'Multiple independent social-engineering and phishing indicators co-occurred in the message.',
+  MESSAGE_BLOCKED_OR_CREDENTIAL_URL:
+    'Message contained a URL with embedded credentials or a blocked local/private network destination.',
+  MESSAGE_MALFORMED_URL:
+    'Message contained a malformed or invalid HTTP/HTTPS URL that could not be validated.',
+  MESSAGE_URL_LIMIT_EXCEEDED:
+    'Message contained more than three unique valid URLs; remaining URLs were not scanned.',
+  MESSAGE_CONTAINS_MALICIOUS_URL:
+    'One or more extracted URLs were classified as MALICIOUS by threat intelligence.',
+  MESSAGE_CONTAINS_SUSPICIOUS_URL:
+    'One or more extracted URLs were classified as SUSPICIOUS by threat intelligence.',
+  MESSAGE_ALL_URLS_SAFE:
+    'All extracted URLs completed high-coverage threat checks with zero malicious or suspicious detections.',
+  MESSAGE_NO_URLS_OR_INDICATORS:
+    'No URLs or phishing indicators were detected; absence of detected indicators does not establish safety.',
+  MESSAGE_INCOMPLETE_URL_COVERAGE:
+    'Extracted URL threat coverage was incomplete, unavailable, or truncated.',
 };
 
 export const aiProviderStructuredOutputSchema = z

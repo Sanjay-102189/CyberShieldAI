@@ -1,5 +1,9 @@
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
+import {
+  MAX_MESSAGE_LENGTH,
+  MessageValidationError,
+} from '../domain/threat/messageAnalyzer.js';
 import { UrlValidationError } from '../domain/threat/urlValidator.js';
 import type { AIExplanationService } from '../services/ai/aiExplanation.service.js';
 import type { ScanApplicationService } from '../services/threat/scanApplication.service.js';
@@ -8,6 +12,17 @@ import { AppError } from '../utils/appError.js';
 export const scanUrlBodySchema = z
   .object({
     url: z.string().trim().min(1, 'URL is required').max(2048),
+  })
+  .strict();
+
+export const messageScanBodySchema = z
+  .object({
+    message: z
+      .string()
+      .trim()
+      .min(1, 'Message is required')
+      .max(MAX_MESSAGE_LENGTH),
+    channel: z.enum(['sms', 'email', 'chat', 'other']).optional(),
   })
   .strict();
 
@@ -57,6 +72,7 @@ export function createScanController(
   scanApplicationService: Pick<
     ScanApplicationService,
     | 'executeAndPersistUrlScan'
+    | 'executeAndPersistMessageScan'
     | 'listScans'
     | 'getScanDetails'
     | 'deleteScan'
@@ -127,6 +143,82 @@ export function createScanController(
               400,
             ),
           );
+          return;
+        }
+
+        next(err);
+      } finally {
+        res.removeListener('close', onResponseClose);
+      }
+    },
+
+    async scanMessage(
+      req: Request,
+      res: Response,
+      next: NextFunction,
+    ): Promise<void> {
+      const uid = req.account?.uid;
+      if (!uid) {
+        next(new AppError('AUTH_001', 'Authentication required', 401));
+        return;
+      }
+
+      const { message, channel } = req.body as z.infer<
+        typeof messageScanBodySchema
+      >;
+      const abortController = new AbortController();
+
+      const onResponseClose = (): void => {
+        if (!res.writableEnded) {
+          abortController.abort('Client disconnected');
+        }
+      };
+
+      res.once('close', onResponseClose);
+
+      try {
+        if (
+          abortController.signal.aborted ||
+          res.writableEnded ||
+          res.destroyed
+        ) {
+          return;
+        }
+
+        const result =
+          await scanApplicationService.executeAndPersistMessageScan(
+            uid,
+            { message, channel },
+            abortController.signal,
+          );
+
+        if (
+          abortController.signal.aborted ||
+          res.writableEnded ||
+          res.destroyed
+        ) {
+          return;
+        }
+
+        res.status(result.persisted ? 201 : 200).json({
+          success: true,
+          data: result,
+        });
+      } catch (err) {
+        if (
+          abortController.signal.aborted ||
+          res.writableEnded ||
+          res.destroyed
+        ) {
+          return;
+        }
+
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+
+        if (err instanceof MessageValidationError) {
+          next(new AppError('VAL_001', err.message, 400));
           return;
         }
 

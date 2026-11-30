@@ -19,6 +19,12 @@ import type {
   UrlScanRequest,
   UrlScanService,
 } from './urlScan.service.js';
+import type {
+  MessageScanOutput,
+  MessageScanRequest,
+  MessageScanService,
+  SanitizedMessageSummary,
+} from './messageScan.service.js';
 
 export const PERSISTENCE_WARNING_MESSAGE =
   'Scan completed, but history could not be saved. This result may not appear in scan history.';
@@ -38,6 +44,22 @@ export type UrlScanApplicationResult =
   | PersistedUrlScanApplicationResult
   | UnpersistedUrlScanApplicationResult;
 
+export interface PersistedMessageScanApplicationResult
+  extends MessageScanOutput {
+  persisted: true;
+  expiresAt: string;
+}
+
+export interface UnpersistedMessageScanApplicationResult
+  extends MessageScanOutput {
+  persisted: false;
+  persistenceWarning: string;
+}
+
+export type MessageScanApplicationResult =
+  | PersistedMessageScanApplicationResult
+  | UnpersistedMessageScanApplicationResult;
+
 export type ListScansApplicationQuery = Omit<ListScansQuery, 'firebaseUid'>;
 
 export interface ScanDetailApplicationResult {
@@ -45,7 +67,8 @@ export interface ScanDetailApplicationResult {
   scanType: ScanType;
   verdict: ThreatVerdict;
   assessmentLevel: AssessmentLevel;
-  target: SanitizedScanTarget;
+  target?: SanitizedScanTarget;
+  messageSummary?: SanitizedMessageSummary;
   evidenceAvailable: boolean;
   evidenceRetentionExpired: boolean;
   evidenceSummary: ThreatEvidence[];
@@ -59,6 +82,7 @@ export interface ScanDetailApplicationResult {
 export type ScanApplicationRepository = Pick<
   ScanRepository,
   | 'persistUrlScan'
+  | 'persistMessageScan'
   | 'listUserScans'
   | 'findScanWithEvidence'
   | 'deleteUserScan'
@@ -67,6 +91,7 @@ export type ScanApplicationRepository = Pick<
 
 export interface ScanApplicationServiceOptions {
   urlScanService: Pick<UrlScanService, 'scanUrl'>;
+  messageScanService?: Pick<MessageScanService, 'scanMessage'>;
   scanRepository: ScanApplicationRepository;
 }
 
@@ -96,10 +121,12 @@ function assertNonEmptyFirebaseUid(firebaseUid: string): string {
 
 export class ScanApplicationService {
   private readonly urlScanService: Pick<UrlScanService, 'scanUrl'>;
+  private readonly messageScanService?: Pick<MessageScanService, 'scanMessage'>;
   private readonly scanRepository: ScanApplicationRepository;
 
   constructor(options: ScanApplicationServiceOptions) {
     this.urlScanService = options.urlScanService;
+    this.messageScanService = options.messageScanService;
     this.scanRepository = options.scanRepository;
   }
 
@@ -125,6 +152,52 @@ export class ScanApplicationService {
 
     try {
       const persistedResult = await this.scanRepository.persistUrlScan(
+        uid,
+        scanOutput,
+      );
+      return {
+        ...scanOutput,
+        persisted: true,
+        expiresAt: persistedResult.scan.expiresAt,
+      };
+    } catch (err) {
+      if (err instanceof ScanPersistenceError) {
+        return {
+          ...scanOutput,
+          persisted: false,
+          persistenceWarning: PERSISTENCE_WARNING_MESSAGE,
+        };
+      }
+      throw err;
+    }
+  }
+
+  async executeAndPersistMessageScan(
+    firebaseUid: string,
+    request: MessageScanRequest,
+    signal?: AbortSignal,
+  ): Promise<MessageScanApplicationResult> {
+    if (signal?.aborted) {
+      throw createAbortError(signal.reason);
+    }
+
+    if (!this.messageScanService) {
+      throw new Error('MessageScanService is not configured');
+    }
+
+    const uid = assertNonEmptyFirebaseUid(firebaseUid);
+
+    const scanOutput = await this.messageScanService.scanMessage(
+      request,
+      signal,
+    );
+
+    if (signal?.aborted) {
+      throw createAbortError(signal.reason);
+    }
+
+    try {
+      const persistedResult = await this.scanRepository.persistMessageScan(
         uid,
         scanOutput,
       );
@@ -176,7 +249,10 @@ export class ScanApplicationService {
       scanType: detail.scan.scanType,
       verdict: detail.scan.verdict,
       assessmentLevel: detail.scan.assessmentLevel,
-      target: detail.scan.target,
+      ...(detail.scan.target !== undefined ? { target: detail.scan.target } : {}),
+      ...(detail.scan.messageSummary !== undefined
+        ? { messageSummary: detail.scan.messageSummary }
+        : {}),
       evidenceAvailable: detail.evidenceAvailable,
       evidenceRetentionExpired: detail.evidenceRetentionExpired,
       evidenceSummary: detail.evidence.map((ev) => ({

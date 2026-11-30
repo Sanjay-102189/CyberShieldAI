@@ -34,6 +34,7 @@ import {
 } from './services/threat/providerQuotaCache.js';
 import type { ScanApplicationRepository } from './services/threat/scanApplication.service.js';
 import { ScanApplicationService } from './services/threat/scanApplication.service.js';
+import { MessageScanService } from './services/threat/messageScan.service.js';
 import { UrlScanService } from './services/threat/urlScan.service.js';
 import { VirusTotalProvider } from './services/threat/virusTotalProvider.js';
 import { AppError } from './utils/appError.js';
@@ -48,6 +49,7 @@ export interface CreateAppOptions {
   scanApplicationService?: Pick<
     ScanApplicationService,
     | 'executeAndPersistUrlScan'
+    | 'executeAndPersistMessageScan'
     | 'listScans'
     | 'getScanDetails'
     | 'deleteScan'
@@ -93,6 +95,7 @@ function resolveScanApplicationService(
 ): Pick<
   ScanApplicationService,
   | 'executeAndPersistUrlScan'
+  | 'executeAndPersistMessageScan'
   | 'listScans'
   | 'getScanDetails'
   | 'deleteScan'
@@ -132,10 +135,12 @@ function resolveScanApplicationService(
     }
 
     const urlScanService = new UrlScanService({ providers });
+    const messageScanService = new MessageScanService({ urlScanService });
     const scanRepository =
       options.scanRepository ?? new MongooseScanRepository();
     return new ScanApplicationService({
       urlScanService,
+      messageScanService,
       scanRepository,
     });
   }
@@ -150,9 +155,11 @@ function resolveScanApplicationService(
       ? [buildVirusTotalProvider(env, options.virusTotalFetchFn)]
       : [new MockThreatIntelProvider()]);
   const urlScanService = new UrlScanService({ providers });
+  const messageScanService = new MessageScanService({ urlScanService });
   const scanRepository = options.scanRepository ?? new MongooseScanRepository();
   return new ScanApplicationService({
     urlScanService,
+    messageScanService,
     scanRepository,
   });
 }

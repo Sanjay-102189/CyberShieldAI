@@ -15,6 +15,7 @@ export interface ApiRouterOptions {
   scanApplicationService?: Pick<
     ScanApplicationService,
     | 'executeAndPersistUrlScan'
+    | 'executeAndPersistMessageScan'
     | 'listScans'
     | 'getScanDetails'
     | 'deleteScan'

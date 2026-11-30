@@ -238,4 +238,85 @@ describe('ScanModel & DetailedEvidenceModel schema validation', () => {
       ),
     ).toBe(true);
   });
+
+  it('enforces conditional target vs messageSummary validation and strict unknown-field rejection', () => {
+    const messageScan = new ScanModel({
+      scanId: '22222222-2222-4333-8444-555555555555',
+      firebaseUid: 'user-123',
+      scanType: 'MESSAGE',
+      verdict: 'INCONCLUSIVE',
+      assessmentLevel: 'INSUFFICIENT_EVIDENCE',
+      messageSummary: {
+        channel: 'sms',
+        characterLength: 42,
+        extractedUrlCount: 0,
+        scannedUrlCount: 0,
+        malformedOrBlockedUrlCount: 0,
+        detectedCategories: [],
+      },
+      evidenceCount: 0,
+      providerStatus: [],
+      appliedRules: ['MESSAGE_NO_URLS_OR_INDICATORS'],
+      explanation: 'No URLs or phishing indicators were detected.',
+      createdAt: NOW,
+      expiresAt: new Date(NOW.getTime() + 90 * 86_400_000),
+    });
+    expect(messageScan.validateSync()).toBeUndefined();
+
+    // MESSAGE scan without messageSummary fails
+    expect(
+      new ScanModel({
+        scanId: '33333333-2222-4333-8444-555555555555',
+        firebaseUid: 'user-123',
+        scanType: 'MESSAGE',
+        verdict: 'INCONCLUSIVE',
+        assessmentLevel: 'INSUFFICIENT_EVIDENCE',
+        explanation: 'Missing messageSummary.',
+        createdAt: NOW,
+        expiresAt: new Date(NOW.getTime() + 90 * 86_400_000),
+      }).validateSync()?.errors.messageSummary,
+    ).toBeDefined();
+
+    // MESSAGE scan with target fails
+    expect(
+      new ScanModel({
+        ...makeValidScanPayload(),
+        scanId: '44444444-2222-4333-8444-555555555555',
+        scanType: 'MESSAGE',
+        messageSummary: {
+          channel: 'sms',
+          characterLength: 20,
+          extractedUrlCount: 0,
+          scannedUrlCount: 0,
+          malformedOrBlockedUrlCount: 0,
+          detectedCategories: [],
+        },
+      }).validateSync()?.errors.target,
+    ).toBeDefined();
+
+    // Unknown field inside messageSummary is rejected by strict: 'throw'
+    expect(() => {
+      const doc = new ScanModel({
+        scanId: '55555555-2222-4333-8444-555555555555',
+        firebaseUid: 'user-123',
+        scanType: 'MESSAGE',
+        verdict: 'INCONCLUSIVE',
+        assessmentLevel: 'INSUFFICIENT_EVIDENCE',
+        messageSummary: {
+          channel: 'sms',
+          characterLength: 20,
+          extractedUrlCount: 0,
+          scannedUrlCount: 0,
+          malformedOrBlockedUrlCount: 0,
+          detectedCategories: [],
+          rawMessage: 'leaked text',
+        },
+        explanation: 'Test.',
+        createdAt: NOW,
+        expiresAt: new Date(NOW.getTime() + 90 * 86_400_000),
+      });
+      const err = doc.validateSync();
+      if (err) throw err;
+    }).toThrow();
+  });
 });

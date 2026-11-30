@@ -23,6 +23,13 @@ import type {
   SanitizedScanTarget,
   UrlScanOutput,
 } from '../services/threat/urlScan.service.js';
+import type {
+  MessageChannel,
+  MessageScanOutput,
+  SanitizedMessageSummary,
+} from '../services/threat/messageScan.service.js';
+import type { ThreatEvidence } from '../domain/threat/threat.types.js';
+import type { MessageSignalCategory } from '../domain/threat/messageAnalyzer.js';
 
 export const DEFAULT_SCAN_PAGE_SIZE = 20;
 export const MAX_SCAN_PAGE_SIZE = 50;
@@ -50,7 +57,8 @@ export interface PersistedScanSummary {
   scanType: ScanType;
   verdict: ThreatVerdict;
   assessmentLevel: AssessmentLevel;
-  target: SanitizedScanTarget;
+  target?: SanitizedScanTarget;
+  messageSummary?: SanitizedMessageSummary;
   evidenceCount: number;
   createdAt: string;
   expiresAt: string;
@@ -123,6 +131,10 @@ export interface ScanRepository {
   persistUrlScan(
     firebaseUid: string,
     output: UrlScanOutput,
+  ): Promise<PersistScanResult>;
+  persistMessageScan(
+    firebaseUid: string,
+    output: MessageScanOutput,
   ): Promise<PersistScanResult>;
   listUserScans(query: ListScansQuery): Promise<PaginatedScansResult>;
   findScanWithEvidence(
@@ -202,14 +214,33 @@ function toPersistedScanSummary(doc: ScanDocument): PersistedScanSummary {
     scanType: doc.scanType,
     verdict: doc.verdict,
     assessmentLevel: doc.assessmentLevel,
-    target: {
-      sanitizedUrl: doc.target.sanitizedUrl,
-      hostname: doc.target.hostname,
-      originalScheme: doc.target.originalScheme,
-      port: doc.target.port ?? '',
-      isIpLiteral: doc.target.isIpLiteral,
-      redactedQueryParams: [...(doc.target.redactedQueryParams ?? [])],
-    },
+    ...(doc.target
+      ? {
+          target: {
+            sanitizedUrl: doc.target.sanitizedUrl,
+            hostname: doc.target.hostname,
+            originalScheme: doc.target.originalScheme,
+            port: doc.target.port ?? '',
+            isIpLiteral: doc.target.isIpLiteral,
+            redactedQueryParams: [...(doc.target.redactedQueryParams ?? [])],
+          },
+        }
+      : {}),
+    ...(doc.messageSummary
+      ? {
+          messageSummary: {
+            channel: doc.messageSummary.channel as MessageChannel,
+            characterLength: doc.messageSummary.characterLength,
+            extractedUrlCount: doc.messageSummary.extractedUrlCount,
+            scannedUrlCount: doc.messageSummary.scannedUrlCount,
+            malformedOrBlockedUrlCount:
+              doc.messageSummary.malformedOrBlockedUrlCount,
+            detectedCategories: [
+              ...(doc.messageSummary.detectedCategories ?? []),
+            ] as MessageSignalCategory[],
+          },
+        }
+      : {}),
     evidenceCount: doc.evidenceCount,
     createdAt: new Date(doc.createdAt).toISOString(),
     expiresAt: new Date(doc.expiresAt).toISOString(),
@@ -255,7 +286,8 @@ interface NewScanInput {
   scanType: ScanType;
   verdict: ThreatVerdict;
   assessmentLevel: AssessmentLevel;
-  target: SanitizedScanTarget;
+  target?: SanitizedScanTarget;
+  messageSummary?: SanitizedMessageSummary;
   evidenceCount: number;
   providerStatus: ProviderStatusSummary[];
   appliedRules: string[];
@@ -285,10 +317,22 @@ function toPersistedScanRecordFromInput(doc: NewScanInput): PersistedScanRecord 
     scanType: doc.scanType,
     verdict: doc.verdict,
     assessmentLevel: doc.assessmentLevel,
-    target: {
-      ...doc.target,
-      redactedQueryParams: [...doc.target.redactedQueryParams],
-    },
+    ...(doc.target
+      ? {
+          target: {
+            ...doc.target,
+            redactedQueryParams: [...doc.target.redactedQueryParams],
+          },
+        }
+      : {}),
+    ...(doc.messageSummary
+      ? {
+          messageSummary: {
+            ...doc.messageSummary,
+            detectedCategories: [...doc.messageSummary.detectedCategories],
+          },
+        }
+      : {}),
     evidenceCount: doc.evidenceCount,
     createdAt: doc.createdAt.toISOString(),
     expiresAt: doc.expiresAt.toISOString(),
@@ -347,29 +391,85 @@ export class MongooseScanRepository implements ScanRepository {
       expiresAt: scanExpiresAt,
     };
 
-    const evidenceDocs: NewDetailedEvidenceInput[] =
-      output.evidenceSummary.map((ev) => {
-        const observedAt = parseValidDate(ev.timestamp, 'evidence.timestamp');
-        const expiresAt = new Date(
-          observedAt.getTime() + EVIDENCE_RETENTION_DAYS * MS_PER_DAY,
-        );
-        return {
-          scanId: output.scanId,
-          firebaseUid: uid,
-          source: ev.source,
-          origin: ev.origin ?? 'PROVIDER',
-          indicatorType: ev.indicatorType,
-          ...(ev.indicatorValue !== undefined
-            ? { sanitizedIndicatorValue: ev.indicatorValue }
-            : {}),
-          sanitizedExplanation: ev.explanation,
-          severity: ev.severity,
-          confidence: ev.confidence,
-          reliability: ev.reliability,
-          observedAt,
-          expiresAt,
-        };
-      });
+    const evidenceDocs: NewDetailedEvidenceInput[] = output.evidenceSummary.map(
+      (ev) => this.toEvidenceInput(output.scanId, uid, ev, true),
+    );
+
+    return this.persistScanAndEvidence(scanDoc, evidenceDocs);
+  }
+
+  async persistMessageScan(
+    firebaseUid: string,
+    output: MessageScanOutput,
+  ): Promise<PersistScanResult> {
+    const uid = assertNonEmptyUid(firebaseUid);
+    const createdAt = parseValidDate(output.createdAt, 'createdAt');
+    const scanExpiresAt = new Date(
+      createdAt.getTime() + SCAN_RETENTION_DAYS * MS_PER_DAY,
+    );
+
+    const scanDoc: NewScanInput = {
+      scanId: output.scanId,
+      firebaseUid: uid,
+      scanType: output.scanType,
+      verdict: output.verdict,
+      assessmentLevel: output.assessmentLevel,
+      messageSummary: {
+        ...output.messageSummary,
+        detectedCategories: [...output.messageSummary.detectedCategories],
+      },
+      evidenceCount: output.evidenceSummary.length,
+      providerStatus: output.providerStatus.map((status) => ({
+        providerName: status.providerName,
+        available: status.available,
+        queryStatus: status.queryStatus,
+        errorCategory: status.errorCategory,
+      })),
+      appliedRules: [...output.appliedRules],
+      explanation: output.explanation,
+      createdAt,
+      expiresAt: scanExpiresAt,
+    };
+
+    const evidenceDocs: NewDetailedEvidenceInput[] = output.evidenceSummary.map(
+      (ev) => this.toEvidenceInput(output.scanId, uid, ev, false),
+    );
+
+    return this.persistScanAndEvidence(scanDoc, evidenceDocs);
+  }
+
+  private toEvidenceInput(
+    scanId: string,
+    uid: string,
+    ev: ThreatEvidence,
+    allowIndicatorValue: boolean,
+  ): NewDetailedEvidenceInput {
+    const observedAt = parseValidDate(ev.timestamp, 'evidence.timestamp');
+    const expiresAt = new Date(
+      observedAt.getTime() + EVIDENCE_RETENTION_DAYS * MS_PER_DAY,
+    );
+    return {
+      scanId,
+      firebaseUid: uid,
+      source: ev.source,
+      origin: ev.origin ?? 'PROVIDER',
+      indicatorType: ev.indicatorType,
+      ...(allowIndicatorValue && ev.indicatorValue !== undefined
+        ? { sanitizedIndicatorValue: ev.indicatorValue }
+        : {}),
+      sanitizedExplanation: ev.explanation,
+      severity: ev.severity,
+      confidence: ev.confidence,
+      reliability: ev.reliability,
+      observedAt,
+      expiresAt,
+    };
+  }
+
+  private async persistScanAndEvidence(
+    scanDoc: NewScanInput,
+    evidenceDocs: NewDetailedEvidenceInput[],
+  ): Promise<PersistScanResult> {
 
     const session = await this.tryStartSession();
     if (session) {

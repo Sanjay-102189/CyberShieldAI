@@ -9,6 +9,7 @@ import type { Model } from 'mongoose';
 import {
   createScanController,
   listScansQuerySchema,
+  messageScanBodySchema,
   scanIdParamsSchema,
   scanUrlBodySchema,
 } from '../controllers/scan.controller.js';
@@ -41,6 +42,7 @@ export interface ScanRouterOptions {
   scanApplicationService: Pick<
     ScanApplicationService,
     | 'executeAndPersistUrlScan'
+    | 'executeAndPersistMessageScan'
     | 'listScans'
     | 'getScanDetails'
     | 'deleteScan'
@@ -207,6 +209,16 @@ export function createScanRouter(options: ScanRouterOptions): Router {
     ...scanUrlRateLimiter,
     validateBody(scanUrlBodySchema),
     controller.scanUrl,
+  );
+
+  router.post(
+    '/message',
+    authenticate,
+    requireVerifiedEmail,
+    requireActiveAccount,
+    ...scanUrlRateLimiter,
+    validateBody(messageScanBodySchema),
+    controller.scanMessage,
   );
 
   router.get(

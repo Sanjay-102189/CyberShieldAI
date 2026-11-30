@@ -46,6 +46,67 @@ const sanitizedTargetSchema = new Schema(
   },
 );
 
+const messageSummarySchema = new Schema(
+  {
+    channel: {
+      type: String,
+      enum: ['sms', 'email', 'chat', 'other'],
+      required: true,
+      default: 'other',
+    },
+    characterLength: {
+      type: Number,
+      required: true,
+      min: 1,
+      max: 10_000,
+      validate: {
+        validator: Number.isInteger,
+        message: 'characterLength must be an integer',
+      },
+    },
+    extractedUrlCount: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: {
+        validator: Number.isInteger,
+        message: 'extractedUrlCount must be a non-negative integer',
+      },
+    },
+    scannedUrlCount: {
+      type: Number,
+      required: true,
+      min: 0,
+      max: 3,
+      validate: {
+        validator: Number.isInteger,
+        message: 'scannedUrlCount must be an integer between 0 and 3',
+      },
+    },
+    malformedOrBlockedUrlCount: {
+      type: Number,
+      required: true,
+      min: 0,
+      validate: {
+        validator: Number.isInteger,
+        message: 'malformedOrBlockedUrlCount must be a non-negative integer',
+      },
+    },
+    detectedCategories: {
+      type: [String],
+      default: [],
+      validate: {
+        validator: (value: string[]) => value.length <= 10,
+        message: 'detectedCategories cannot exceed 10 items',
+      },
+    },
+  },
+  {
+    _id: false,
+    strict: 'throw',
+  },
+);
+
 const providerStatusSchema = new Schema(
   {
     providerName: {
@@ -128,7 +189,27 @@ const scanSchema = new Schema(
     },
     target: {
       type: sanitizedTargetSchema,
-      required: true,
+      required(this: { scanType?: string }) {
+        return this.scanType !== 'MESSAGE';
+      },
+      validate: {
+        validator(this: { scanType?: string }, value: unknown) {
+          return !(this.scanType === 'MESSAGE' && value != null);
+        },
+        message: 'target is not permitted for MESSAGE scans',
+      },
+    },
+    messageSummary: {
+      type: messageSummarySchema,
+      required(this: { scanType?: string }) {
+        return this.scanType === 'MESSAGE';
+      },
+      validate: {
+        validator(this: { scanType?: string }, value: unknown) {
+          return !(this.scanType === 'URL' && value != null);
+        },
+        message: 'messageSummary is not permitted for URL scans',
+      },
     },
     evidenceCount: {
       type: Number,

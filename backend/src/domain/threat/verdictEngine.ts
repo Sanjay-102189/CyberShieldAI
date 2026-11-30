@@ -38,7 +38,7 @@ export interface EvidenceTrustPolicy {
 
 export const DEFAULT_EVIDENCE_TRUST_POLICY: EvidenceTrustPolicy = {
   trustedProviders: [],
-  trustedLocalSources: ['url-heuristics', 'local-policy'],
+  trustedLocalSources: ['url-heuristics', 'local-policy', 'message-heuristics'],
 };
 
 export interface VerdictEngineInput {
