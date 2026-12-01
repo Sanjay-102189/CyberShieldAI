@@ -124,6 +124,79 @@ function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
 
+interface AIExplanationDiagnosticEvent {
+  event:
+    | 'provider_attempt'
+    | 'provider_success'
+    | 'provider_output_rejected'
+    | 'provider_failure'
+    | 'fallback_used';
+  providerName: string;
+  failureCategory?: string;
+  httpStatus?: number;
+  errorClass?: string;
+  validationPaths?: string[];
+  finishReason?: string;
+}
+
+function logAIDiagnostic(
+  level: 'info' | 'warn',
+  payload: AIExplanationDiagnosticEvent,
+): void {
+  if (process.env.NODE_ENV !== 'development') {
+    return;
+  }
+  const serialized = JSON.stringify(payload);
+  if (level === 'warn') {
+    console.warn('[AI_EXPLAIN]', serialized);
+  } else {
+    console.info('[AI_EXPLAIN]', serialized);
+  }
+}
+
+function extractZodIssuePaths(err: z.ZodError): string[] {
+  return err.issues.map((issue) =>
+    issue.path.length > 0 ? issue.path.join('.') : '(root)',
+  );
+}
+
+function extractSafeFailureMetadata(
+  providerName: string,
+  err: unknown,
+): AIExplanationDiagnosticEvent {
+  const rec =
+    typeof err === 'object' && err !== null
+      ? (err as Record<string, unknown>)
+      : null;
+
+  const errorClass = err instanceof Error ? err.name : typeof err;
+  const failureCategory =
+    typeof rec?.errorCategory === 'string'
+      ? rec.errorCategory
+      : errorClass === 'AIProviderTimeoutError'
+        ? 'TIMEOUT'
+        : 'PROVIDER_ERROR';
+  const httpStatus =
+    typeof rec?.httpStatus === 'number' ? rec.httpStatus : undefined;
+  const finishReason =
+    typeof rec?.finishReason === 'string' ? rec.finishReason : undefined;
+  const validationPaths = Array.isArray(rec?.validationPaths)
+    ? rec.validationPaths.filter((p): p is string => typeof p === 'string')
+    : undefined;
+
+  return {
+    event: 'provider_failure',
+    providerName,
+    failureCategory,
+    ...(httpStatus !== undefined ? { httpStatus } : {}),
+    errorClass,
+    ...(validationPaths && validationPaths.length > 0
+      ? { validationPaths }
+      : {}),
+    ...(finishReason !== undefined ? { finishReason } : {}),
+  };
+}
+
 export function buildMinimizedAIInput(
   detail: ScanDetailApplicationResult,
 ): AIExplanationInput {
@@ -363,6 +436,11 @@ export class AIExplanationService {
         throw createAbortError(signal.reason);
       }
 
+      logAIDiagnostic('info', {
+        event: 'provider_attempt',
+        providerName: provider.name,
+      });
+
       try {
         const rawOutput = await this.invokeProviderWithTimeout(
           provider,
@@ -371,6 +449,12 @@ export class AIExplanationService {
         );
         const parsed = aiProviderStructuredOutputSchema.safeParse(rawOutput);
         if (!parsed.success) {
+          logAIDiagnostic('warn', {
+            event: 'provider_output_rejected',
+            providerName: provider.name,
+            failureCategory: 'SCHEMA_VALIDATION_FAILED',
+            validationPaths: extractZodIssuePaths(parsed.error),
+          });
           continue;
         }
 
@@ -378,14 +462,30 @@ export class AIExplanationService {
         const revalidated =
           aiProviderStructuredOutputSchema.safeParse(sanitizedOutput);
         if (!revalidated.success) {
+          logAIDiagnostic('warn', {
+            event: 'provider_output_rejected',
+            providerName: provider.name,
+            failureCategory: 'SANITIZED_SCHEMA_VALIDATION_FAILED',
+            validationPaths: extractZodIssuePaths(revalidated.error),
+          });
           continue;
         }
 
         if (
           contradictsAuthoritativeVerdict(detail.verdict, revalidated.data)
         ) {
+          logAIDiagnostic('warn', {
+            event: 'provider_output_rejected',
+            providerName: provider.name,
+            failureCategory: 'VERDICT_CONTRADICTION',
+          });
           continue;
         }
+
+        logAIDiagnostic('info', {
+          event: 'provider_success',
+          providerName: provider.name,
+        });
 
         return {
           scanId: detail.scanId,
@@ -400,6 +500,7 @@ export class AIExplanationService {
         if (signal?.aborted || isAbortError(err)) {
           throw createAbortError(signal?.reason ?? err);
         }
+        logAIDiagnostic('warn', extractSafeFailureMetadata(provider.name, err));
         // Try next provider on non-cancellation failures
       }
     }
@@ -407,6 +508,11 @@ export class AIExplanationService {
     if (signal?.aborted) {
       throw createAbortError(signal.reason);
     }
+
+    logAIDiagnostic('info', {
+      event: 'fallback_used',
+      providerName: 'deterministic-template',
+    });
 
     return {
       scanId: detail.scanId,

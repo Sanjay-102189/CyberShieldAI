@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   mapVerdictToRiskLevel,
   type AIExplanationInput,
@@ -12,6 +12,7 @@ import {
   EXPIRED_EVIDENCE_RETENTION_NOTE,
   MAX_AI_TOTAL_INPUT_CHARS,
 } from '../../src/services/ai/aiExplanation.service.js';
+import { GeminiExplanationProvider } from '../../src/services/ai/geminiProvider.js';
 import type { ScanDetailApplicationResult } from '../../src/services/threat/scanApplication.service.js';
 
 const NOW = new Date('2026-11-30T15:00:00.000Z');
@@ -360,5 +361,167 @@ describe('AIExplanationService', () => {
     ).rejects.toMatchObject({ name: 'AbortError' });
 
     expect(groqExplain).not.toHaveBeenCalled();
+  });
+
+  describe('development-only diagnostic logging', () => {
+    const originalNodeEnv = process.env.NODE_ENV;
+
+    afterEach(() => {
+      process.env.NODE_ENV = originalNodeEnv;
+      vi.restoreAllMocks();
+    });
+
+    it('logs safe provider attempt, Gemini HTTP failure metadata, and fallback in development without leaking secrets', async () => {
+      process.env.NODE_ENV = 'development';
+      const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const secretApiKey = 'AIzaSySecretKeyNeverLogThisValue123456';
+      const gemini = new GeminiExplanationProvider({
+        apiKey: secretApiKey,
+        fetchFn: vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                error: { message: 'API key not valid: ' + secretApiKey },
+              }),
+              { status: 400, headers: { 'content-type': 'application/json' } },
+            ),
+        ),
+      });
+
+      const service = new AIExplanationService({
+        providers: [gemini],
+        now: () => NOW,
+      });
+
+      const res = await service.explainScan(makeScanDetail());
+      expect(res.generatedBy).toBe('fallback');
+      expect(res.providerName).toBe('deterministic-template');
+
+      const infoPayloads = infoSpy.mock.calls.map((c) =>
+        JSON.parse(String(c[1])) as Record<string, unknown>,
+      );
+      const warnPayloads = warnSpy.mock.calls.map((c) =>
+        JSON.parse(String(c[1])) as Record<string, unknown>,
+      );
+
+      expect(infoPayloads).toEqual([
+        { event: 'provider_attempt', providerName: 'gemini' },
+        { event: 'fallback_used', providerName: 'deterministic-template' },
+      ]);
+      expect(warnPayloads).toEqual([
+        {
+          event: 'provider_failure',
+          providerName: 'gemini',
+          failureCategory: 'HTTP_ERROR',
+          httpStatus: 400,
+          errorClass: 'GeminiProviderError',
+        },
+      ]);
+
+      const allLogged = [
+        ...infoSpy.mock.calls.flat(),
+        ...warnSpy.mock.calls.flat(),
+      ].join(' ');
+      expect(allLogged).not.toContain(secretApiKey);
+      expect(allLogged).not.toContain('evil.example');
+      expect(allLogged).not.toContain('API key not valid');
+    });
+
+    it('captures finishReason and validationPaths from Gemini failures and output rejections', async () => {
+      process.env.NODE_ENV = 'development';
+      vi.spyOn(console, 'info').mockImplementation(() => {});
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const geminiSafety = new GeminiExplanationProvider({
+        apiKey: 'AIzaTestKey123',
+        fetchFn: vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                candidates: [{ finishReason: 'SAFETY' }],
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            ),
+        ),
+      });
+
+      const badSchemaProvider: AIExplanationProvider = {
+        name: 'groq',
+        explainScan: async () =>
+          ({
+            summary: 'short',
+            keyFindings: [],
+            recommendedActions: [],
+            limitations: 'ok',
+          }) as unknown as AIProviderStructuredOutput,
+      };
+
+      const service = new AIExplanationService({
+        providers: [geminiSafety, badSchemaProvider],
+        now: () => NOW,
+      });
+
+      const res = await service.explainScan(makeScanDetail());
+      expect(res.generatedBy).toBe('fallback');
+
+      const warnPayloads = warnSpy.mock.calls.map((c) =>
+        JSON.parse(String(c[1])) as Record<string, unknown>,
+      );
+
+      expect(warnPayloads[0]).toEqual({
+        event: 'provider_failure',
+        providerName: 'gemini',
+        failureCategory: 'INCOMPLETE_FINISH_REASON',
+        httpStatus: 200,
+        errorClass: 'GeminiProviderError',
+        finishReason: 'SAFETY',
+      });
+      expect(warnPayloads[1]).toEqual({
+        event: 'provider_output_rejected',
+        providerName: 'groq',
+        failureCategory: 'SCHEMA_VALIDATION_FAILED',
+        validationPaths: [
+          'summary',
+          'keyFindings',
+          'recommendedActions',
+          'limitations',
+        ],
+      });
+    });
+
+    it.each(['production', 'test', 'staging', undefined])(
+      'does not emit diagnostic logs when NODE_ENV=%s',
+      async (nodeEnv) => {
+        if (nodeEnv === undefined) {
+          delete process.env.NODE_ENV;
+        } else {
+          process.env.NODE_ENV = nodeEnv;
+        }
+        const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        const gemini = new GeminiExplanationProvider({
+          apiKey: 'AIzaNonDevTestKey',
+          fetchFn: vi.fn(
+            async () =>
+              new Response(JSON.stringify({ error: 'forbidden' }), {
+                status: 403,
+              }),
+          ),
+        });
+
+        const service = new AIExplanationService({
+          providers: [gemini],
+          now: () => NOW,
+        });
+
+        const res = await service.explainScan(makeScanDetail());
+        expect(res.generatedBy).toBe('fallback');
+        expect(infoSpy).not.toHaveBeenCalled();
+        expect(warnSpy).not.toHaveBeenCalled();
+      },
+    );
   });
 });
