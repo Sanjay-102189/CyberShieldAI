@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../features/auth/presentation/providers/auth_state_provider.dart';
@@ -9,6 +9,9 @@ import '../../features/auth/presentation/screens/register_screen.dart';
 import '../../features/auth/presentation/screens/splash_screen.dart';
 import '../../features/auth/presentation/screens/verify_email_screen.dart';
 import '../../features/auth/presentation/screens/welcome_screen.dart';
+import '../../features/scans/presentation/screens/message_scan_screen.dart';
+import '../../features/scans/presentation/screens/scan_detail_screen.dart';
+import '../../features/scans/presentation/screens/scan_history_screen.dart';
 import 'auth_guard.dart';
 import 'route_names.dart';
 
@@ -105,6 +108,48 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.home,
         name: AppRoutes.homeName,
         builder: (context, state) => const HomePlaceholderScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.scanMessage,
+        name: AppRoutes.scanMessageName,
+        builder: (context, state) => const MessageScanScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.scans,
+        name: AppRoutes.scansName,
+        builder: (context, state) => const ScanHistoryScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.scanDetail,
+        name: AppRoutes.scanDetailName,
+        builder: (context, state) {
+          final scanId = state.pathParameters['scanId'] ?? '';
+          if (!AppRoutes.isValidScanId(scanId)) {
+            return Scaffold(
+              appBar: AppBar(title: const Text('Scan Details')),
+              body: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('Invalid scan ID.'),
+                    const SizedBox(height: 16),
+                    ElevatedButton(
+                      onPressed: () {
+                        if (context.canPop()) {
+                          context.pop();
+                        } else {
+                          context.go(AppRoutes.scans);
+                        }
+                      },
+                      child: const Text('Go Back'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+          return ScanDetailScreen(scanId: scanId.trim());
+        },
       ),
     ],
   );

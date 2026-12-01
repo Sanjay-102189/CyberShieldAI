@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/errors/auth_failure.dart';
+import '../../domain/entities/auth_user.dart';
 import 'auth_state_provider.dart';
 
 enum AuthActionType {
@@ -64,6 +65,16 @@ class AuthController extends Notifier<AuthControllerState> {
     state = state.copyWith(clearError: true, clearInfo: true);
   }
 
+  Future<void> _syncVerifiedUser(AuthUser user) async {
+    if (!user.emailVerified) return;
+    try {
+      await ref.read(userSyncDataSourceProvider).syncCurrentUser(user);
+    } on AuthFailure {
+      await ref.read(authRepositoryProvider).signOut();
+      rethrow;
+    }
+  }
+
   Future<bool> signInWithEmail({
     required String email,
     required String password,
@@ -75,9 +86,10 @@ class AuthController extends Notifier<AuthControllerState> {
       clearInfo: true,
     );
     try {
-      await ref
+      final user = await ref
           .read(authRepositoryProvider)
           .signInWithEmail(email: email, password: password);
+      await _syncVerifiedUser(user);
       state = state.copyWith(
         isLoading: false,
         activeAction: AuthActionType.none,
@@ -137,7 +149,10 @@ class AuthController extends Notifier<AuthControllerState> {
       clearInfo: true,
     );
     try {
-      await ref.read(authRepositoryProvider).signInWithGoogle();
+      final user = await ref.read(authRepositoryProvider).signInWithGoogle();
+      if (user != null) {
+        await _syncVerifiedUser(user);
+      }
       state = state.copyWith(
         isLoading: false,
         activeAction: AuthActionType.none,
@@ -216,8 +231,11 @@ class AuthController extends Notifier<AuthControllerState> {
     );
     try {
       final user = await ref.read(authRepositoryProvider).reloadUser();
-      ref.invalidate(authStateChangesProvider);
       final verified = user?.emailVerified ?? false;
+      if (user != null && verified) {
+        await _syncVerifiedUser(user);
+      }
+      ref.invalidate(authStateChangesProvider);
       state = state.copyWith(
         isLoading: false,
         activeAction: AuthActionType.none,

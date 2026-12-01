@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cybershield_ai/core/errors/auth_failure.dart';
+import 'package:cybershield_ai/features/auth/data/datasources/user_sync_datasource.dart';
 import 'package:cybershield_ai/features/auth/domain/entities/auth_user.dart';
 import 'package:cybershield_ai/features/auth/domain/repositories/auth_repository.dart';
 import 'package:cybershield_ai/features/auth/presentation/providers/auth_controller.dart';
@@ -97,6 +99,13 @@ class _FakeAuthRepository implements AuthRepository {
   void dispose() => _controller.close();
 }
 
+class _FakeUserSyncDataSource extends UserSyncDataSource {
+  _FakeUserSyncDataSource() : super(Dio());
+
+  @override
+  Future<void> syncCurrentUser(AuthUser user) async {}
+}
+
 void main() {
   late _FakeAuthRepository fakeRepo;
   late ProviderContainer container;
@@ -104,7 +113,10 @@ void main() {
   setUp(() {
     fakeRepo = _FakeAuthRepository();
     container = ProviderContainer(
-      overrides: [authRepositoryProvider.overrideWithValue(fakeRepo)],
+      overrides: [
+        authRepositoryProvider.overrideWithValue(fakeRepo),
+        userSyncDataSourceProvider.overrideWithValue(_FakeUserSyncDataSource()),
+      ],
     );
   });
 
