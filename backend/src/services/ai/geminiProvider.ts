@@ -23,6 +23,33 @@ export interface GeminiProviderOptions {
   fetchFn?: typeof fetch;
 }
 
+interface GeminiDiagnosticMetadata {
+  errorCategory: string;
+  httpStatus?: number;
+  finishReason?: string;
+  validationPaths?: string[];
+}
+
+class GeminiProviderError extends Error {
+  public readonly errorCategory: string;
+  public readonly httpStatus?: number;
+  public readonly finishReason?: string;
+  public readonly validationPaths?: string[];
+
+  constructor(
+    message: string,
+    meta: GeminiDiagnosticMetadata,
+    name = 'GeminiProviderError',
+  ) {
+    super(message);
+    this.name = name;
+    this.errorCategory = meta.errorCategory;
+    this.httpStatus = meta.httpStatus;
+    this.finishReason = meta.finishReason;
+    this.validationPaths = meta.validationPaths;
+  }
+}
+
 function createAbortError(reason?: unknown): Error {
   if (reason instanceof Error && reason.name === 'AbortError') {
     return reason;
@@ -208,15 +235,22 @@ export class GeminiExplanationProvider implements AIExplanationProvider {
           throw createAbortError(signal?.reason ?? err);
         }
         if (timedOut || isAbortError(err)) {
-          const timeoutErr = new Error('Gemini provider request timed out');
-          timeoutErr.name = 'AIProviderTimeoutError';
-          throw timeoutErr;
+          throw new GeminiProviderError(
+            'Gemini provider request timed out',
+            { errorCategory: 'TIMEOUT' },
+            'AIProviderTimeoutError',
+          );
         }
-        throw new Error('Gemini provider network request failed');
+        throw new GeminiProviderError('Gemini provider network request failed', {
+          errorCategory: 'NETWORK_ERROR',
+        });
       }
 
       if (!response.ok) {
-        throw new Error(`Gemini provider returned HTTP ${response.status}`);
+        throw new GeminiProviderError(
+          `Gemini provider returned HTTP ${response.status}`,
+          { errorCategory: 'HTTP_ERROR', httpStatus: response.status },
+        );
       }
 
       let rawText: string;
@@ -231,24 +265,35 @@ export class GeminiExplanationProvider implements AIExplanationProvider {
           throw createAbortError(signal?.reason ?? err);
         }
         if (timedOut || isAbortError(err)) {
-          const timeoutErr = new Error('Gemini provider request timed out');
-          timeoutErr.name = 'AIProviderTimeoutError';
-          throw timeoutErr;
+          throw new GeminiProviderError(
+            'Gemini provider request timed out',
+            { errorCategory: 'TIMEOUT', httpStatus: response.status },
+            'AIProviderTimeoutError',
+          );
         }
         if (
           err instanceof Error &&
           err.message.includes('maximum byte limit')
         ) {
-          throw err;
+          throw new GeminiProviderError(err.message, {
+            errorCategory: 'RESPONSE_TOO_LARGE',
+            httpStatus: response.status,
+          });
         }
-        throw new Error('Gemini provider response stream failed');
+        throw new GeminiProviderError('Gemini provider response stream failed', {
+          errorCategory: 'STREAM_ERROR',
+          httpStatus: response.status,
+        });
       }
 
       let envelope: unknown;
       try {
         envelope = JSON.parse(rawText);
       } catch {
-        throw new Error('Gemini provider returned malformed JSON');
+        throw new GeminiProviderError('Gemini provider returned malformed JSON', {
+          errorCategory: 'MALFORMED_JSON',
+          httpStatus: response.status,
+        });
       }
 
       const typedEnvelope = envelope as {
@@ -260,30 +305,69 @@ export class GeminiExplanationProvider implements AIExplanationProvider {
       };
 
       if (typedEnvelope?.promptFeedback?.blockReason) {
-        throw new Error('Gemini provider blocked the prompt');
+        throw new GeminiProviderError('Gemini provider blocked the prompt', {
+          errorCategory: 'PROMPT_BLOCKED',
+          httpStatus: response.status,
+        });
       }
 
       const candidate = typedEnvelope?.candidates?.[0];
-      if (!candidate || candidate.finishReason !== 'STOP') {
-        throw new Error('Gemini provider did not complete with STOP');
+      const finishReason =
+        typeof candidate?.finishReason === 'string'
+          ? candidate.finishReason
+          : undefined;
+      if (!candidate || finishReason !== 'STOP') {
+        throw new GeminiProviderError(
+          'Gemini provider did not complete with STOP',
+          {
+            errorCategory: 'INCOMPLETE_FINISH_REASON',
+            httpStatus: response.status,
+            ...(finishReason !== undefined ? { finishReason } : {}),
+          },
+        );
       }
 
       const candidateText = candidate.content?.parts?.[0]?.text;
 
       if (typeof candidateText !== 'string') {
-        throw new Error('Gemini provider returned unexpected response structure');
+        throw new GeminiProviderError(
+          'Gemini provider returned unexpected response structure',
+          {
+            errorCategory: 'UNEXPECTED_STRUCTURE',
+            httpStatus: response.status,
+            finishReason,
+          },
+        );
       }
 
       let structured: unknown;
       try {
         structured = JSON.parse(candidateText);
       } catch {
-        throw new Error('Gemini provider returned malformed structured JSON');
+        throw new GeminiProviderError(
+          'Gemini provider returned malformed structured JSON',
+          {
+            errorCategory: 'MALFORMED_STRUCTURED_JSON',
+            httpStatus: response.status,
+            finishReason,
+          },
+        );
       }
 
       const validated = aiProviderStructuredOutputSchema.safeParse(structured);
       if (!validated.success) {
-        throw new Error('Gemini provider returned invalid structured output');
+        const validationPaths = validated.error.issues.map((issue) =>
+          issue.path.length > 0 ? issue.path.join('.') : '(root)',
+        );
+        throw new GeminiProviderError(
+          'Gemini provider returned invalid structured output',
+          {
+            errorCategory: 'SCHEMA_VALIDATION_FAILED',
+            httpStatus: response.status,
+            finishReason,
+            validationPaths,
+          },
+        );
       }
 
       return validated.data;
