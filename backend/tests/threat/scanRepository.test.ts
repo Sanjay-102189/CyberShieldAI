@@ -46,6 +46,16 @@ function createInMemoryScanHarness() {
       if (
         expected !== null &&
         typeof expected === 'object' &&
+        '$exists' in expected
+      ) {
+        const shouldExist = (expected as { $exists: boolean }).$exists;
+        const exists = actual !== undefined;
+        if (exists !== shouldExist) {
+          return false;
+        }
+      } else if (
+        expected !== null &&
+        typeof expected === 'object' &&
         '$gt' in expected
       ) {
         const gt = (expected as { $gt: Date }).$gt;
@@ -193,6 +203,35 @@ function createInMemoryScanHarness() {
       return {
         async lean() {
           return found ? structuredClone(found) : null;
+        },
+      };
+    },
+    findOneAndUpdate(
+      filter: Record<string, unknown>,
+      update: { $set?: Record<string, unknown> },
+      options?: { new?: boolean; runValidators?: boolean },
+    ) {
+      return {
+        async lean() {
+          const found = scans.find((s) =>
+            matchesFilter(s as unknown as Record<string, unknown>, filter),
+          );
+          if (!found) {
+            return null;
+          }
+          const { _id: _ignoredId, ...docWithoutId } = structuredClone(found);
+          const candidate = {
+            ...docWithoutId,
+            ...(update.$set ? structuredClone(update.$set) : {}),
+          };
+          if (options?.runValidators) {
+            const validationErr = new ScanModel(candidate).validateSync();
+            if (validationErr) {
+              throw validationErr;
+            }
+          }
+          Object.assign(found, update.$set ? structuredClone(update.$set) : {});
+          return structuredClone(found);
         },
       };
     },
@@ -841,5 +880,145 @@ describe('MongooseScanRepository & Atomic Persistence', () => {
         new Date('2026-12-01T00:00:00.000Z'),
       ),
     ).toBeNull();
+  });
+
+  it('persists aiExplanation atomically once, returns it on detail, and enforces ownership/expiry', async () => {
+    const createdAt = '2026-11-30T10:00:00.000Z';
+    const urlOutput = makeScanOutput({
+      scanId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      createdAt,
+    });
+    await repo.persistUrlScan('user-ai-1', urlOutput);
+
+    const legacyDetail = await repo.findScanWithEvidence(
+      'user-ai-1',
+      urlOutput.scanId,
+      new Date('2026-12-01T00:00:00.000Z'),
+    );
+    expect(legacyDetail?.scan.aiExplanation).toBeUndefined();
+
+    const firstExplanation = {
+      riskLevel: 'HIGH' as const,
+      generatedBy: 'ai' as const,
+      providerName: 'gemini',
+      generatedAt: '2026-12-01T01:00:00.000Z',
+      explanation: {
+        summary: 'Multiple high-confidence engines flagged phishing activity.',
+        keyFindings: ['VirusTotal reported malicious indicators.'],
+        recommendedActions: ['Do not open the link or enter credentials.'],
+        limitations: 'Based on provider telemetry available at scan time.',
+      },
+    };
+
+    const saved = await repo.saveAIExplanationIfAbsent(
+      'user-ai-1',
+      urlOutput.scanId,
+      firstExplanation,
+      new Date('2026-12-01T00:00:00.000Z'),
+    );
+    expect(saved).toEqual(firstExplanation);
+
+    // Second write must not overwrite the existing explanation
+    const secondExplanation = {
+      ...firstExplanation,
+      providerName: 'groq',
+      explanation: {
+        ...firstExplanation.explanation,
+        summary: 'Different summary that must not overwrite the original.',
+      },
+    };
+    const afterSecond = await repo.saveAIExplanationIfAbsent(
+      'user-ai-1',
+      urlOutput.scanId,
+      secondExplanation,
+      new Date('2026-12-01T00:00:00.000Z'),
+    );
+    expect(afterSecond).toEqual(firstExplanation);
+
+    // Detail read returns the persisted AI explanation and leaves verdict untouched
+    const detail = await repo.findScanWithEvidence(
+      'user-ai-1',
+      urlOutput.scanId,
+      new Date('2026-12-01T00:00:00.000Z'),
+    );
+    expect(detail?.scan.verdict).toBe('MALICIOUS');
+    expect(detail?.scan.aiExplanation).toEqual(firstExplanation);
+
+    // Non-owner and expired scans cannot persist an AI explanation
+    expect(
+      await repo.saveAIExplanationIfAbsent(
+        'other-user',
+        urlOutput.scanId,
+        firstExplanation,
+        new Date('2026-12-01T00:00:00.000Z'),
+      ),
+    ).toBeNull();
+    expect(
+      await repo.saveAIExplanationIfAbsent(
+        'user-ai-1',
+        urlOutput.scanId,
+        firstExplanation,
+        new Date('2027-04-01T00:00:00.000Z'),
+      ),
+    ).toBeNull();
+  });
+
+  it('rejects fallback or invalid aiExplanation payloads in repository and schema', async () => {
+    const urlOutput = makeScanOutput({
+      scanId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+    });
+    await repo.persistUrlScan('user-ai-2', urlOutput);
+
+    await expect(
+      repo.saveAIExplanationIfAbsent('user-ai-2', urlOutput.scanId, {
+        riskLevel: 'HIGH',
+        generatedBy: 'fallback' as unknown as 'ai',
+        providerName: 'deterministic-template',
+        generatedAt: '2026-12-01T01:00:00.000Z',
+        explanation: {
+          summary: 'Fallback explanation must not be persisted.',
+          keyFindings: ['Fallback finding.'],
+          recommendedActions: ['Verify manually.'],
+          limitations: 'Template fallback only.',
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+
+    const invalidSchemaDoc = new ScanModel({
+      scanId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      firebaseUid: 'user-ai-2',
+      scanType: 'URL',
+      verdict: 'SAFE',
+      assessmentLevel: 'HIGH_COVERAGE',
+      target: {
+        sanitizedUrl: 'https://example.com/',
+        hostname: 'example.com',
+        originalScheme: 'https',
+        port: '',
+        isIpLiteral: false,
+        redactedQueryParams: [],
+      },
+      evidenceCount: 0,
+      providerStatus: [],
+      appliedRules: ['SAFE_MINIMUM_EVIDENCE_MET'],
+      explanation: 'Safe.',
+      createdAt: new Date('2026-11-30T10:00:00.000Z'),
+      expiresAt: new Date(
+        new Date('2026-11-30T10:00:00.000Z').getTime() + 90 * 86_400_000,
+      ),
+      aiExplanation: {
+        riskLevel: 'LOW',
+        generatedBy: 'ai',
+        providerName: 'gemini',
+        generatedAt: new Date('2026-12-01T01:00:00.000Z'),
+        explanation: {
+          summary: 'short',
+          keyFindings: [],
+          recommendedActions: ['Proceed normally.'],
+          limitations: 'Valid limitation.',
+        },
+      },
+    });
+    expect(invalidSchemaDoc.validateSync()).toBeDefined();
   });
 });

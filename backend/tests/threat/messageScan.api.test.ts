@@ -180,6 +180,14 @@ function createInMemoryScanRepo() {
         evidenceRetentionExpired: found.scan.evidenceCount > 0 && ev.length === 0,
       };
     },
+    async saveAIExplanationIfAbsent(firebaseUid, scanId, aiExplanation) {
+      const found = scans.get(scanId);
+      if (!found || found.uid !== firebaseUid) return null;
+      if (!found.scan.aiExplanation) {
+        found.scan.aiExplanation = structuredClone(aiExplanation);
+      }
+      return structuredClone(found.scan.aiExplanation);
+    },
     async deleteUserScan() {
       return { scanId: '', deleted: false };
     },

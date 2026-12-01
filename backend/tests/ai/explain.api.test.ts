@@ -1024,6 +1024,7 @@ describe('POST /api/v1/scans/:scanId/explain', () => {
       scanRepository: {
         persistUrlScan: vi.fn(),
         listUserScans: vi.fn(),
+        saveAIExplanationIfAbsent: vi.fn(async () => null),
         findScanWithEvidence: vi.fn(async () => ({
           scan: {
             scanId: VALID_SCAN_ID,
@@ -1087,5 +1088,226 @@ describe('POST /api/v1/scans/:scanId/explain', () => {
     expect(body.data.riskLevel).toBe('HIGH');
     expect(body.data.generatedBy).toBe('fallback');
     expect(body.data.providerName).toBe('deterministic-template');
+  });
+
+  it('persists AI explanation, returns it on GET detail, reuses it on repeat POST, and skips fallback persistence', async () => {
+    const userModel = createInMemoryUserModel();
+    userModel.seedUser({
+      firebaseUid: 'uid-alice',
+      email: 'alice@example.com',
+      role: 'user',
+      status: 'active',
+    });
+    userModel.seedUser({
+      firebaseUid: 'uid-bob',
+      email: 'bob@example.com',
+      role: 'user',
+      status: 'active',
+    });
+
+    const scanStore = new Map<
+      string,
+      {
+        uid: string;
+        verdict: 'MALICIOUS';
+        explanation: string;
+        aiExplanation?: {
+          riskLevel: 'LOW' | 'MEDIUM' | 'HIGH' | 'UNKNOWN';
+          generatedBy: 'ai';
+          providerName: string;
+          generatedAt: string;
+          explanation: {
+            summary: string;
+            keyFindings: string[];
+            recommendedActions: string[];
+            limitations: string;
+          };
+        };
+      }
+    >();
+    scanStore.set(VALID_SCAN_ID, {
+      uid: 'uid-alice',
+      verdict: 'MALICIOUS',
+      explanation:
+        'Credible high-severity detections met the deterministic malicious threshold.',
+    });
+
+    let simulatePersistenceErrorOnce = false;
+    let simulateConcurrentWinnerOnce = false;
+    const providerExplain = vi.fn<AIExplanationProvider['explainScan']>(
+      async () => ({
+        summary: 'Gemini confirmed multiple phishing signals on this URL.',
+        keyFindings: ['Multiple threat intelligence engines flagged phishing.'],
+        recommendedActions: ['Avoid visiting the link or sharing credentials.'],
+        limitations: 'Explanation reflects retained provider telemetry.',
+      }),
+    );
+
+    const app = createApp(makeEnv(), {
+      userModel,
+      verifyTokenFn: async (token) =>
+        ({
+          uid: token === 'token-bob' ? 'uid-bob' : 'uid-alice',
+          email:
+            token === 'token-bob' ? 'bob@example.com' : 'alice@example.com',
+          email_verified: true,
+        }) as DecodedIdToken,
+      scanApplicationService: {
+        executeAndPersistUrlScan: vi.fn(),
+        executeAndPersistMessageScan: vi.fn(),
+        listScans: vi.fn(),
+        deleteScan: vi.fn(),
+        deleteAllScans: vi.fn(),
+        async getScanDetails(uid, scanId) {
+          const entry = scanStore.get(scanId);
+          if (!entry || entry.uid !== uid) return null;
+          return createMockScanDetail({
+            scanId,
+            verdict: entry.verdict,
+            explanation: entry.explanation,
+            ...(entry.aiExplanation
+              ? {
+                  aiExplanation: {
+                    scanId,
+                    verdict: entry.verdict,
+                    ...entry.aiExplanation,
+                  },
+                }
+              : {}),
+          });
+        },
+        async saveAIExplanation(uid, scanId, exp) {
+          if (simulatePersistenceErrorOnce) {
+            simulatePersistenceErrorOnce = false;
+            throw new Error('Transient MongoDB write failure');
+          }
+          const entry = scanStore.get(scanId);
+          if (!entry || entry.uid !== uid || exp.generatedBy !== 'ai') {
+            return null;
+          }
+          if (simulateConcurrentWinnerOnce && !entry.aiExplanation) {
+            simulateConcurrentWinnerOnce = false;
+            entry.aiExplanation = {
+              riskLevel: exp.riskLevel,
+              generatedBy: 'ai',
+              providerName: 'groq',
+              generatedAt: '2026-12-01T12:00:00.000Z',
+              explanation: {
+                ...exp.explanation,
+                summary: 'Winner persisted by concurrent request.',
+              },
+            };
+            return { scanId, verdict: entry.verdict, ...entry.aiExplanation };
+          }
+          if (!entry.aiExplanation) {
+            entry.aiExplanation = {
+              riskLevel: exp.riskLevel,
+              generatedBy: 'ai',
+              providerName: exp.providerName,
+              generatedAt: exp.generatedAt,
+              explanation: exp.explanation,
+            };
+          }
+          return { scanId, verdict: entry.verdict, ...entry.aiExplanation };
+        },
+      },
+      aiExplanationProviders: [{ name: 'gemini', explainScan: providerExplain }],
+    });
+
+    const server = createServer(app);
+    await new Promise<void>((resolve) => {
+      server.listen(0, '127.0.0.1', () => resolve());
+    });
+    openServers.push(server);
+    const { port } = server.address() as AddressInfo;
+    const base = `http://127.0.0.1:${port}/api/v1/scans`;
+
+    // 1. First POST generates and persists AI explanation
+    const post1 = await fetch(`${base}/${VALID_SCAN_ID}/explain`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer token-alice' },
+    });
+    expect(post1.status).toBe(200);
+    const post1Body = (await post1.json()) as {
+      data: { generatedBy: string; providerName: string; verdict: string };
+    };
+    expect(post1Body.data.generatedBy).toBe('ai');
+    expect(post1Body.data.providerName).toBe('gemini');
+    expect(providerExplain).toHaveBeenCalledTimes(1);
+
+    // 2. GET scan detail returns persisted AI explanation & preserves original verdict/explanation
+    const get1 = await fetch(`${base}/${VALID_SCAN_ID}`, {
+      headers: { authorization: 'Bearer token-alice' },
+    });
+    expect(get1.status).toBe(200);
+    const get1Body = (await get1.json()) as {
+      data: {
+        verdict: string;
+        explanation: string;
+        aiExplanation?: { generatedBy: string; providerName: string };
+      };
+    };
+    expect(get1Body.data.verdict).toBe('MALICIOUS');
+    expect(get1Body.data.explanation).toBe(
+      'Credible high-severity detections met the deterministic malicious threshold.',
+    );
+    expect(get1Body.data.aiExplanation?.providerName).toBe('gemini');
+
+    // 3. Repeat POST reuses persisted explanation without calling provider again
+    const post2 = await fetch(`${base}/${VALID_SCAN_ID}/explain`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer token-alice' },
+    });
+    expect(post2.status).toBe(200);
+    expect(providerExplain).toHaveBeenCalledTimes(1);
+
+    // 4. Non-owner is rejected with 404 SCAN_002
+    const bobPost = await fetch(`${base}/${VALID_SCAN_ID}/explain`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer token-bob' },
+    });
+    expect(bobPost.status).toBe(404);
+
+    // 5. Fallback is NOT persisted; concurrent winner is returned; persistence error still returns 200
+    scanStore.get(VALID_SCAN_ID)!.aiExplanation = undefined;
+    providerExplain.mockRejectedValueOnce(new Error('Gemini temporarily down'));
+    const fallbackPost = await fetch(`${base}/${VALID_SCAN_ID}/explain`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer token-alice' },
+    });
+    expect(fallbackPost.status).toBe(200);
+    const fallbackBody = (await fallbackPost.json()) as {
+      data: { generatedBy: string };
+    };
+    expect(fallbackBody.data.generatedBy).toBe('fallback');
+    expect(scanStore.get(VALID_SCAN_ID)!.aiExplanation).toBeUndefined();
+
+    // Persistence failure still returns generated AI explanation
+    simulatePersistenceErrorOnce = true;
+    const persistFailPost = await fetch(`${base}/${VALID_SCAN_ID}/explain`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer token-alice' },
+    });
+    expect(persistFailPost.status).toBe(200);
+    const persistFailBody = (await persistFailPost.json()) as {
+      data: { generatedBy: string; providerName: string };
+    };
+    expect(persistFailBody.data.generatedBy).toBe('ai');
+    expect(scanStore.get(VALID_SCAN_ID)!.aiExplanation).toBeUndefined();
+
+    // Concurrent winner is returned when another request saves first
+    simulateConcurrentWinnerOnce = true;
+    const racePost = await fetch(`${base}/${VALID_SCAN_ID}/explain`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer token-alice' },
+    });
+    expect(racePost.status).toBe(200);
+    const raceBody = (await racePost.json()) as {
+      data: { providerName: string; explanation: { summary: string } };
+    };
+    expect(raceBody.data.providerName).toBe('groq');
+    expect(raceBody.data.explanation.summary).toBe(
+      'Winner persisted by concurrent request.',
+    );
   });
 });

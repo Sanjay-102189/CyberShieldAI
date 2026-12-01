@@ -266,6 +266,25 @@ function createInMemoryPersistRepo() {
         evidenceRetentionExpired: expired,
       };
     },
+    async saveAIExplanationIfAbsent(
+      firebaseUid: string,
+      scanId: string,
+      aiExplanation,
+      now: Date = new Date(),
+    ) {
+      const nowMs = now.getTime();
+      const found = records.find(
+        (r) =>
+          r.uid === firebaseUid &&
+          r.scan.scanId === scanId &&
+          Date.parse(r.scan.expiresAt) > nowMs,
+      );
+      if (!found) return null;
+      if (!found.scan.aiExplanation) {
+        found.scan.aiExplanation = structuredClone(aiExplanation);
+      }
+      return structuredClone(found.scan.aiExplanation);
+    },
     async deleteUserScan(
       firebaseUid: string,
       scanId: string,

@@ -1,3 +1,4 @@
+import type { AIExplanationResponse } from '../../domain/ai/aiExplanation.types.js';
 import type {
   AssessmentLevel,
   ProviderStatusSummary,
@@ -77,6 +78,7 @@ export interface ScanDetailApplicationResult {
   providerStatus: ProviderStatusSummary[];
   createdAt: string;
   expiresAt: string;
+  aiExplanation?: AIExplanationResponse;
 }
 
 export type ScanApplicationRepository = Pick<
@@ -87,7 +89,8 @@ export type ScanApplicationRepository = Pick<
   | 'findScanWithEvidence'
   | 'deleteUserScan'
   | 'deleteAllUserScans'
->;
+> &
+  Partial<Pick<ScanRepository, 'saveAIExplanationIfAbsent'>>;
 
 export interface ScanApplicationServiceOptions {
   urlScanService: Pick<UrlScanService, 'scanUrl'>;
@@ -273,6 +276,71 @@ export class ScanApplicationService {
       providerStatus: detail.scan.providerStatus,
       createdAt: detail.scan.createdAt,
       expiresAt: detail.scan.expiresAt,
+      ...(detail.scan.aiExplanation
+        ? {
+            aiExplanation: {
+              scanId: detail.scan.scanId,
+              verdict: detail.scan.verdict,
+              riskLevel: detail.scan.aiExplanation.riskLevel,
+              generatedBy: detail.scan.aiExplanation.generatedBy,
+              providerName: detail.scan.aiExplanation.providerName,
+              generatedAt: detail.scan.aiExplanation.generatedAt,
+              explanation: detail.scan.aiExplanation.explanation,
+            },
+          }
+        : {}),
+    };
+  }
+
+  async saveAIExplanation(
+    firebaseUid: string,
+    scanId: string,
+    explanation: AIExplanationResponse,
+    now?: Date,
+  ): Promise<AIExplanationResponse | null> {
+    const uid = assertNonEmptyFirebaseUid(firebaseUid);
+    const trimmedScanId = scanId.trim();
+    if (!trimmedScanId) {
+      throw new ScanPersistenceError(
+        'INVALID_INPUT',
+        'scanId must be a non-empty string',
+      );
+    }
+    if (explanation.generatedBy !== 'ai') {
+      throw new ScanPersistenceError(
+        'INVALID_INPUT',
+        'Only provider-generated AI explanations can be persisted',
+      );
+    }
+    if (!this.scanRepository.saveAIExplanationIfAbsent) {
+      return null;
+    }
+
+    const saved = await this.scanRepository.saveAIExplanationIfAbsent(
+      uid,
+      trimmedScanId,
+      {
+        riskLevel: explanation.riskLevel,
+        generatedBy: 'ai',
+        providerName: explanation.providerName,
+        generatedAt: explanation.generatedAt,
+        explanation: explanation.explanation,
+      },
+      now,
+    );
+
+    if (!saved) {
+      return null;
+    }
+
+    return {
+      scanId: trimmedScanId,
+      verdict: explanation.verdict,
+      riskLevel: saved.riskLevel,
+      generatedBy: saved.generatedBy,
+      providerName: saved.providerName,
+      generatedAt: saved.generatedAt,
+      explanation: saved.explanation,
     };
   }
 

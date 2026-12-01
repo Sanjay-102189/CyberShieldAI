@@ -468,4 +468,100 @@ describe('ScanApplicationService', () => {
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(persistMessageScan).toHaveBeenCalledTimes(2);
   });
+
+  it('maps persisted aiExplanation on getScanDetails and validates saveAIExplanation', async () => {
+    const urlScanService = makeRealUrlScanService('SAFE_CLEAN');
+    const persistedAI = {
+      riskLevel: 'HIGH' as const,
+      generatedBy: 'ai' as const,
+      providerName: 'gemini',
+      generatedAt: '2026-12-01T10:00:00.000Z',
+      explanation: {
+        summary: 'Multiple high-severity phishing indicators were detected.',
+        keyFindings: ['Engine detections exceeded malicious threshold.'],
+        recommendedActions: ['Do not open this URL or enter credentials.'],
+        limitations: 'Based on retained provider telemetry only.',
+      },
+    };
+
+    const findScanWithEvidence = vi.fn<ScanRepository['findScanWithEvidence']>(
+      async (_uid, scanId) => ({
+        scan: {
+          scanId,
+          scanType: 'URL',
+          verdict: 'MALICIOUS',
+          assessmentLevel: 'HIGH_COVERAGE',
+          evidenceCount: 0,
+          providerStatus: [],
+          appliedRules: ['STRONG_MALICIOUS_EVIDENCE'],
+          explanation: 'Deterministic malicious explanation.',
+          createdAt: '2026-11-30T10:00:00.000Z',
+          expiresAt: '2027-02-28T10:00:00.000Z',
+          aiExplanation: persistedAI,
+        },
+        evidence: [],
+        evidenceAvailable: true,
+        evidenceRetentionExpired: false,
+      }),
+    );
+
+    const saveAIExplanationIfAbsent = vi.fn<
+      ScanRepository['saveAIExplanationIfAbsent']
+    >(async (_uid, _scanId, aiExplanation) => aiExplanation);
+
+    const appService = new ScanApplicationService({
+      urlScanService,
+      scanRepository: {
+        persistUrlScan: vi.fn(),
+        listUserScans: vi.fn(),
+        findScanWithEvidence,
+        saveAIExplanationIfAbsent,
+        deleteUserScan: vi.fn(),
+        deleteAllUserScans: vi.fn(),
+      },
+    });
+
+    const detail = await appService.getScanDetails(
+      'uid-1',
+      '11111111-2222-4333-8444-555555555555',
+    );
+    expect(detail?.aiExplanation).toEqual({
+      scanId: '11111111-2222-4333-8444-555555555555',
+      verdict: 'MALICIOUS',
+      ...persistedAI,
+    });
+
+    await expect(
+      appService.saveAIExplanation('', '11111111-2222-4333-8444-555555555555', {
+        scanId: '11111111-2222-4333-8444-555555555555',
+        verdict: 'MALICIOUS',
+        ...persistedAI,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+
+    await expect(
+      appService.saveAIExplanation(
+        'uid-1',
+        '11111111-2222-4333-8444-555555555555',
+        {
+          scanId: '11111111-2222-4333-8444-555555555555',
+          verdict: 'MALICIOUS',
+          ...persistedAI,
+          generatedBy: 'fallback',
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+
+    const saved = await appService.saveAIExplanation(
+      'uid-1',
+      '11111111-2222-4333-8444-555555555555',
+      {
+        scanId: '11111111-2222-4333-8444-555555555555',
+        verdict: 'MALICIOUS',
+        ...persistedAI,
+      },
+    );
+    expect(saveAIExplanationIfAbsent).toHaveBeenCalledTimes(1);
+    expect(saved?.providerName).toBe('gemini');
+  });
 });

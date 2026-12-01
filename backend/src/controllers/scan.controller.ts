@@ -77,7 +77,8 @@ export function createScanController(
     | 'getScanDetails'
     | 'deleteScan'
     | 'deleteAllScans'
-  >,
+  > &
+    Partial<Pick<ScanApplicationService, 'saveAIExplanation'>>,
   aiExplanationService?: Pick<AIExplanationService, 'explainScan'>,
 ) {
   return {
@@ -397,6 +398,14 @@ export function createScanController(
           throw new AppError('SCAN_002', 'Scan not found', 404);
         }
 
+        if (detail.aiExplanation) {
+          res.status(200).json({
+            success: true,
+            data: detail.aiExplanation,
+          });
+          return;
+        }
+
         const explanation = await aiExplanationService.explainScan(
           detail,
           abortController.signal,
@@ -410,9 +419,50 @@ export function createScanController(
           return;
         }
 
+        let responsePayload = explanation;
+        if (
+          explanation.generatedBy === 'ai' &&
+          scanApplicationService.saveAIExplanation
+        ) {
+          try {
+            const persisted = await scanApplicationService.saveAIExplanation(
+              uid,
+              scanId,
+              explanation,
+            );
+            if (persisted) {
+              responsePayload = {
+                ...persisted,
+                scanId: detail.scanId,
+                verdict: detail.verdict,
+              };
+            }
+          } catch (persistErr) {
+            if (process.env.NODE_ENV !== 'production') {
+              const errorClass =
+                persistErr instanceof Error
+                  ? persistErr.name
+                  : typeof persistErr;
+              const errorCode =
+                typeof (persistErr as { code?: unknown } | null)?.code ===
+                'string'
+                  ? (persistErr as { code: string }).code
+                  : undefined;
+              console.warn(
+                '[AI_EXPLAIN]',
+                JSON.stringify({
+                  event: 'ai_explanation_persistence_failed',
+                  errorClass,
+                  ...(errorCode ? { errorCode } : {}),
+                }),
+              );
+            }
+          }
+        }
+
         res.status(200).json({
           success: true,
-          data: explanation,
+          data: responsePayload,
         });
       } catch (err) {
         if (

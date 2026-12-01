@@ -1,5 +1,9 @@
 import type { ClientSession, Model } from 'mongoose';
 import type {
+  AIProviderStructuredOutput,
+  AIRiskLevel,
+} from '../domain/ai/aiExplanation.types.js';
+import type {
   AssessmentLevel,
   EvidenceConfidence,
   EvidenceOrigin,
@@ -64,10 +68,19 @@ export interface PersistedScanSummary {
   expiresAt: string;
 }
 
+export interface PersistedAIExplanation {
+  riskLevel: AIRiskLevel;
+  generatedBy: 'ai';
+  providerName: string;
+  generatedAt: string;
+  explanation: AIProviderStructuredOutput;
+}
+
 export interface PersistedScanRecord extends PersistedScanSummary {
   providerStatus: ProviderStatusSummary[];
   appliedRules: string[];
   explanation: string;
+  aiExplanation?: PersistedAIExplanation;
 }
 
 export interface PersistedEvidenceRecord {
@@ -142,6 +155,12 @@ export interface ScanRepository {
     scanId: string,
     now?: Date,
   ): Promise<GetScanDetailResult | null>;
+  saveAIExplanationIfAbsent(
+    firebaseUid: string,
+    scanId: string,
+    aiExplanation: PersistedAIExplanation,
+    now?: Date,
+  ): Promise<PersistedAIExplanation | null>;
   deleteUserScan(
     firebaseUid: string,
     scanId: string,
@@ -149,6 +168,8 @@ export interface ScanRepository {
   ): Promise<DeleteScanResult>;
   deleteAllUserScans(firebaseUid: string): Promise<DeleteAllScansResult>;
 }
+
+export type ScanPersistencePort = ScanRepository;
 
 function assertNonEmptyUid(uid: string): string {
   const trimmed = uid.trim();
@@ -247,6 +268,25 @@ function toPersistedScanSummary(doc: ScanDocument): PersistedScanSummary {
   };
 }
 
+function toPersistedAIExplanation(
+  aiExplanation: NonNullable<ScanDocument['aiExplanation']>,
+): PersistedAIExplanation {
+  return {
+    riskLevel: aiExplanation.riskLevel,
+    generatedBy: 'ai',
+    providerName: aiExplanation.providerName,
+    generatedAt: new Date(aiExplanation.generatedAt).toISOString(),
+    explanation: {
+      summary: aiExplanation.explanation.summary,
+      keyFindings: [...(aiExplanation.explanation.keyFindings ?? [])],
+      recommendedActions: [
+        ...(aiExplanation.explanation.recommendedActions ?? []),
+      ],
+      limitations: aiExplanation.explanation.limitations,
+    },
+  };
+}
+
 function toPersistedScanRecord(doc: ScanDocument): PersistedScanRecord {
   return {
     ...toPersistedScanSummary(doc),
@@ -258,6 +298,9 @@ function toPersistedScanRecord(doc: ScanDocument): PersistedScanRecord {
     })),
     appliedRules: [...(doc.appliedRules ?? [])],
     explanation: doc.explanation,
+    ...(doc.aiExplanation
+      ? { aiExplanation: toPersistedAIExplanation(doc.aiExplanation) }
+      : {}),
   };
 }
 
@@ -616,6 +659,91 @@ export class MongooseScanRepository implements ScanRepository {
       evidenceAvailable: !evidenceRetentionExpired,
       evidenceRetentionExpired,
     };
+  }
+
+  async saveAIExplanationIfAbsent(
+    firebaseUid: string,
+    scanId: string,
+    aiExplanation: PersistedAIExplanation,
+    now: Date = new Date(),
+  ): Promise<PersistedAIExplanation | null> {
+    const uid = assertNonEmptyUid(firebaseUid);
+    const trimmedScanId = scanId.trim();
+    if (!trimmedScanId) {
+      throw new ScanPersistenceError(
+        'INVALID_INPUT',
+        'scanId must be a non-empty string',
+      );
+    }
+    if (aiExplanation.generatedBy !== 'ai') {
+      throw new ScanPersistenceError(
+        'INVALID_INPUT',
+        'Only provider-generated AI explanations can be persisted',
+      );
+    }
+    const providerName = aiExplanation.providerName.trim();
+    if (!providerName) {
+      throw new ScanPersistenceError(
+        'INVALID_INPUT',
+        'aiExplanation.providerName must be a non-empty string',
+      );
+    }
+    const generatedAt = parseValidDate(
+      aiExplanation.generatedAt,
+      'aiExplanation.generatedAt',
+    );
+
+    const activeFilter = {
+      scanId: trimmedScanId,
+      firebaseUid: uid,
+      expiresAt: { $gt: now },
+    };
+
+    try {
+      const updated = await this.scanModel
+        .findOneAndUpdate(
+          {
+            ...activeFilter,
+            aiExplanation: { $exists: false },
+          },
+          {
+            $set: {
+              aiExplanation: {
+                riskLevel: aiExplanation.riskLevel,
+                generatedBy: 'ai' as const,
+                providerName,
+                generatedAt,
+                explanation: {
+                  summary: aiExplanation.explanation.summary,
+                  keyFindings: [...aiExplanation.explanation.keyFindings],
+                  recommendedActions: [
+                    ...aiExplanation.explanation.recommendedActions,
+                  ],
+                  limitations: aiExplanation.explanation.limitations,
+                },
+              },
+            },
+          },
+          { new: true, runValidators: true },
+        )
+        .lean();
+
+      if (updated?.aiExplanation) {
+        return toPersistedAIExplanation(updated.aiExplanation);
+      }
+
+      const existing = await this.scanModel.findOne(activeFilter).lean();
+      if (existing?.aiExplanation) {
+        return toPersistedAIExplanation(existing.aiExplanation);
+      }
+
+      return null;
+    } catch {
+      throw new ScanPersistenceError(
+        'PERSISTENCE_FAILED',
+        'Failed to persist AI explanation',
+      );
+    }
   }
 
   async deleteUserScan(

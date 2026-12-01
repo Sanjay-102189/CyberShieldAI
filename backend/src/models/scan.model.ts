@@ -150,6 +150,97 @@ const providerStatusSchema = new Schema(
   },
 );
 
+function validateStringArrayBounds(
+  minItems: number,
+  maxItems: number,
+  maxItemLength: number,
+) {
+  return (value: unknown): boolean => {
+    if (!Array.isArray(value)) return false;
+    if (value.length < minItems || value.length > maxItems) return false;
+    return value.every(
+      (item) =>
+        typeof item === 'string' &&
+        item.trim().length > 0 &&
+        item.trim().length <= maxItemLength,
+    );
+  };
+}
+
+const aiExplanationContentSchema = new Schema(
+  {
+    summary: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 10,
+      maxlength: 500,
+    },
+    keyFindings: {
+      type: [String],
+      required: true,
+      validate: {
+        validator: validateStringArrayBounds(1, 5, 240),
+        message: 'keyFindings must contain 1 to 5 non-empty items (max 240 chars)',
+      },
+    },
+    recommendedActions: {
+      type: [String],
+      required: true,
+      validate: {
+        validator: validateStringArrayBounds(1, 4, 240),
+        message:
+          'recommendedActions must contain 1 to 4 non-empty items (max 240 chars)',
+      },
+    },
+    limitations: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 5,
+      maxlength: 300,
+    },
+  },
+  {
+    _id: false,
+    strict: 'throw',
+  },
+);
+
+const aiExplanationSchema = new Schema(
+  {
+    riskLevel: {
+      type: String,
+      enum: ['LOW', 'MEDIUM', 'HIGH', 'UNKNOWN'],
+      required: true,
+    },
+    generatedBy: {
+      type: String,
+      enum: ['ai'],
+      required: true,
+    },
+    providerName: {
+      type: String,
+      required: true,
+      trim: true,
+      minlength: 1,
+      maxlength: 64,
+    },
+    generatedAt: {
+      type: Date,
+      required: true,
+    },
+    explanation: {
+      type: aiExplanationContentSchema,
+      required: true,
+    },
+  },
+  {
+    _id: false,
+    strict: 'throw',
+  },
+);
+
 const scanSchema = new Schema(
   {
     scanId: {
@@ -233,6 +324,10 @@ const scanSchema = new Schema(
       type: String,
       required: true,
       maxlength: 1000,
+    },
+    aiExplanation: {
+      type: aiExplanationSchema,
+      required: false,
     },
     createdAt: {
       type: Date,
