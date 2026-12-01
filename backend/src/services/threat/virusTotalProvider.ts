@@ -3,6 +3,7 @@ import type {
   ThreatEvidence,
 } from '../../domain/threat/threat.types.js';
 import type {
+  FileHashAnalysisInput,
   ThreatIntelProvider,
   UrlAnalysisInput,
 } from '../../domain/threat/threatProvider.interface.js';
@@ -193,12 +194,96 @@ export class VirusTotalProvider implements ThreatIntelProvider {
       return makeFailure(this.name, 'MALFORMED_RESPONSE');
     }
 
-    return this.normalizePayload(payload, input);
+    return this.normalizePayload(payload, {
+      indicatorType: 'URL',
+      indicatorValue: sanitizeText(input.hostname, this.apiKey),
+      targetLabel: input.sanitizedUrl,
+    });
+  }
+
+  async analyzeFileHash(
+    input: FileHashAnalysisInput,
+    signal?: AbortSignal,
+  ): Promise<ProviderResult> {
+    if (signal?.aborted) {
+      return makeFailure(this.name, 'TIMEOUT');
+    }
+
+    const normalizedSha256 = input.sha256.trim().toLowerCase();
+    if (!/^[a-f0-9]{64}$/.test(normalizedSha256)) {
+      return makeFailure(this.name, 'MALFORMED_RESPONSE');
+    }
+
+    const endpoint = `${this.baseUrl}/files/${encodeURIComponent(normalizedSha256)}`;
+
+    let response: Response;
+    try {
+      response = await this.fetchFn(endpoint, {
+        method: 'GET',
+        headers: {
+          'x-apikey': this.apiKey,
+          Accept: 'application/json',
+        },
+        signal,
+      });
+    } catch (err) {
+      if (signal?.aborted || isAbortError(err)) {
+        return makeFailure(this.name, 'TIMEOUT');
+      }
+      return makeFailure(this.name, 'UNAVAILABLE');
+    }
+
+    if (response.status === 404) {
+      return {
+        providerName: this.name,
+        available: true,
+        queryStatus: 'COMPLETED',
+        errorCategory: 'NONE',
+        detection: {
+          maliciousCount: 0,
+          suspiciousCount: 0,
+          harmlessCount: 0,
+          undetectedCount: 0,
+          totalEngines: 0,
+          categories: [],
+        },
+        evidence: [],
+      };
+    }
+
+    if (response.status === 429) {
+      return makeFailure(this.name, 'RATE_LIMITED');
+    }
+
+    if (
+      response.status === 401 ||
+      response.status === 403 ||
+      response.status >= 500 ||
+      !response.ok
+    ) {
+      return makeFailure(this.name, 'UNAVAILABLE');
+    }
+
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      return makeFailure(this.name, 'MALFORMED_RESPONSE');
+    }
+
+    return this.normalizePayload(payload, {
+      indicatorType: 'FILE_HASH',
+      targetLabel: `uploaded .${input.fileExtension} file`,
+    });
   }
 
   private normalizePayload(
     payload: unknown,
-    input: UrlAnalysisInput,
+    context: {
+      indicatorType: 'URL' | 'FILE_HASH';
+      indicatorValue?: string;
+      targetLabel: string;
+    },
   ): ProviderResult {
     if (!isPlainObject(payload) || !isPlainObject(payload.data)) {
       return makeFailure(this.name, 'MALFORMED_RESPONSE');
@@ -252,13 +337,15 @@ export class VirusTotalProvider implements ThreatIntelProvider {
     if (malicious > 0 || suspicious > 0) {
       const severity = malicious >= 3 ? 'HIGH' : 'MEDIUM';
       const confidence = malicious >= 3 ? 'HIGH' : 'MEDIUM';
-      const rawExplanation = `VirusTotal reported ${malicious} malicious and ${suspicious} suspicious engine detections across ${totalEngines} engines for ${input.sanitizedUrl}.`;
+      const rawExplanation = `VirusTotal reported ${malicious} malicious and ${suspicious} suspicious engine detections across ${totalEngines} engines for ${context.targetLabel}.`;
 
       evidence.push({
         source: this.name,
         origin: 'PROVIDER',
-        indicatorType: 'URL',
-        indicatorValue: sanitizeText(input.hostname, this.apiKey),
+        indicatorType: context.indicatorType,
+        ...(context.indicatorValue !== undefined
+          ? { indicatorValue: context.indicatorValue }
+          : {}),
         severity,
         confidence,
         reliability: 'MEDIUM',

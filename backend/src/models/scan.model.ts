@@ -107,6 +107,48 @@ const messageSummarySchema = new Schema(
   },
 );
 
+const fileSummarySchema = new Schema(
+  {
+    fileExtension: {
+      type: String,
+      enum: ['pdf', 'txt', 'csv', 'docx', 'xlsx', 'pptx', 'png', 'jpg', 'jpeg'],
+      required: true,
+    },
+    detectedMimeType: {
+      type: String,
+      required: true,
+      trim: true,
+      maxlength: 128,
+    },
+    sizeBytes: {
+      type: Number,
+      required: true,
+      min: 1,
+      max: 10 * 1024 * 1024,
+      validate: {
+        validator: Number.isInteger,
+        message: 'sizeBytes must be a positive integer',
+      },
+    },
+    staticIndicators: {
+      type: [String],
+      default: [],
+      validate: {
+        validator: (value: string[]) => value.length <= 10,
+        message: 'staticIndicators cannot exceed 10 items',
+      },
+    },
+    hashLookupPerformed: {
+      type: Boolean,
+      required: true,
+    },
+  },
+  {
+    _id: false,
+    strict: 'throw',
+  },
+);
+
 const providerStatusSchema = new Schema(
   {
     providerName: {
@@ -281,13 +323,17 @@ const scanSchema = new Schema(
     target: {
       type: sanitizedTargetSchema,
       required(this: { scanType?: string }) {
-        return this.scanType !== 'MESSAGE';
+        return this.scanType === 'URL' || this.scanType === undefined;
       },
       validate: {
         validator(this: { scanType?: string }, value: unknown) {
-          return !(this.scanType === 'MESSAGE' && value != null);
+          return !(
+            this.scanType !== 'URL' &&
+            this.scanType !== undefined &&
+            value != null
+          );
         },
-        message: 'target is not permitted for MESSAGE scans',
+        message: 'target is only permitted for URL scans',
       },
     },
     messageSummary: {
@@ -297,9 +343,21 @@ const scanSchema = new Schema(
       },
       validate: {
         validator(this: { scanType?: string }, value: unknown) {
-          return !(this.scanType === 'URL' && value != null);
+          return !(this.scanType !== 'MESSAGE' && value != null);
         },
-        message: 'messageSummary is not permitted for URL scans',
+        message: 'messageSummary is only permitted for MESSAGE scans',
+      },
+    },
+    fileSummary: {
+      type: fileSummarySchema,
+      required(this: { scanType?: string }) {
+        return this.scanType === 'FILE';
+      },
+      validate: {
+        validator(this: { scanType?: string }, value: unknown) {
+          return !(this.scanType !== 'FILE' && value != null);
+        },
+        message: 'fileSummary is only permitted for FILE scans',
       },
     },
     evidenceCount: {

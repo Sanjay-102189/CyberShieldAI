@@ -243,7 +243,8 @@ export function buildMinimizedAIInput(
     assessmentLevel: detail.assessmentLevel,
     appliedRuleDescriptions,
     providerStatus,
-    evidenceAvailable: detail.evidenceAvailable,
+    evidenceAvailable:
+      detail.evidenceAvailable && detail.evidenceSummary.length > 0,
     evidenceRetentionExpired: detail.evidenceRetentionExpired,
     evidenceCount: detail.evidenceSummary.length,
     evidenceSummaries,

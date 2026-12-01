@@ -20,7 +20,13 @@ export interface ApiRouterOptions {
     | 'getScanDetails'
     | 'deleteScan'
     | 'deleteAllScans'
-  >;
+  > &
+    Partial<
+      Pick<
+        ScanApplicationService,
+        'saveAIExplanation' | 'executeAndPersistFileScan'
+      >
+    >;
   aiExplanationService?: Pick<AIExplanationService, 'explainScan'>;
   scanRateLimitWindowMs?: number;
   scanRateLimitMax?: number;
@@ -28,6 +34,7 @@ export interface ApiRouterOptions {
   bulkDeleteRateLimitMax?: number;
   explainRateLimitWindowMs?: number;
   explainRateLimitMax?: number;
+  maxConcurrentFileScans?: number;
 }
 
 export function createApiV1Router(options: ApiRouterOptions = {}): Router {
@@ -56,6 +63,7 @@ export function createApiV1Router(options: ApiRouterOptions = {}): Router {
         bulkDeleteRateLimitMax: options.bulkDeleteRateLimitMax,
         explainRateLimitWindowMs: options.explainRateLimitWindowMs,
         explainRateLimitMax: options.explainRateLimitMax,
+        maxConcurrentFileScans: options.maxConcurrentFileScans,
       }),
     );
   }

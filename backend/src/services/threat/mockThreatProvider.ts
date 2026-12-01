@@ -1,5 +1,6 @@
 import type { ProviderResult } from '../../domain/threat/threat.types.js';
 import type {
+  FileHashAnalysisInput,
   ThreatIntelProvider,
   UrlAnalysisInput,
 } from '../../domain/threat/threatProvider.interface.js';
@@ -17,16 +18,23 @@ export type MockProviderScenario =
 export class MockThreatIntelProvider implements ThreatIntelProvider {
   public readonly name: string;
   private readonly scenarioByHost: Record<string, MockProviderScenario>;
+  private readonly scenarioBySha256: Record<string, MockProviderScenario>;
   private readonly defaultScenario: MockProviderScenario;
+  private readonly defaultFileScenario: MockProviderScenario;
 
   constructor(options?: {
     name?: string;
     scenarioByHost?: Record<string, MockProviderScenario>;
+    scenarioBySha256?: Record<string, MockProviderScenario>;
     defaultScenario?: MockProviderScenario;
+    defaultFileScenario?: MockProviderScenario;
   }) {
     this.name = options?.name ?? 'mock-threat-intel';
     this.scenarioByHost = options?.scenarioByHost ?? {};
+    this.scenarioBySha256 = options?.scenarioBySha256 ?? {};
     this.defaultScenario = options?.defaultScenario ?? 'LOW_COVERAGE_EMPTY';
+    this.defaultFileScenario =
+      options?.defaultFileScenario ?? 'LOW_COVERAGE_EMPTY';
   }
 
   async analyzeUrl(
@@ -35,6 +43,24 @@ export class MockThreatIntelProvider implements ThreatIntelProvider {
   ): Promise<ProviderResult> {
     const scenario =
       this.scenarioByHost[input.hostname] ?? this.defaultScenario;
+    return this.buildScenarioResult(scenario, 'URL', input.hostname);
+  }
+
+  async analyzeFileHash(
+    input: FileHashAnalysisInput,
+    _signal?: AbortSignal,
+  ): Promise<ProviderResult> {
+    const normalizedHash = input.sha256.trim().toLowerCase();
+    const scenario =
+      this.scenarioBySha256[normalizedHash] ?? this.defaultFileScenario;
+    return this.buildScenarioResult(scenario, 'FILE_HASH');
+  }
+
+  private buildScenarioResult(
+    scenario: MockProviderScenario,
+    kind: 'URL' | 'FILE_HASH',
+    hostname?: string,
+  ): ProviderResult {
     const now = new Date().toISOString();
 
     switch (scenario) {
@@ -50,20 +76,22 @@ export class MockThreatIntelProvider implements ThreatIntelProvider {
             harmlessCount: 50,
             undetectedCount: 2,
             totalEngines: 72,
-            categories: ['phishing', 'malware'],
+            categories: kind === 'URL' ? ['phishing', 'malware'] : ['malware'],
           },
           evidence: [
             {
               source: this.name,
               origin: 'PROVIDER',
-              indicatorType: 'DOMAIN',
-              indicatorValue: input.hostname,
+              indicatorType: kind === 'URL' ? 'DOMAIN' : 'FILE_HASH',
+              ...(kind === 'URL' && hostname ? { indicatorValue: hostname } : {}),
               severity: 'CRITICAL',
               confidence: 'HIGH',
               reliability: 'HIGH',
               timestamp: now,
               explanation:
-                'Mock provider flagged domain with strong malicious detections.',
+                kind === 'URL'
+                  ? 'Mock provider flagged domain with strong malicious detections.'
+                  : 'Mock provider flagged file hash with strong malicious detections.',
             },
           ],
         };
@@ -86,7 +114,7 @@ export class MockThreatIntelProvider implements ThreatIntelProvider {
             {
               source: this.name,
               origin: 'PROVIDER',
-              indicatorType: 'URL',
+              indicatorType: kind,
               severity: 'MEDIUM',
               confidence: 'MEDIUM',
               reliability: 'MEDIUM',

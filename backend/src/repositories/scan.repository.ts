@@ -28,6 +28,14 @@ import type {
   UrlScanOutput,
 } from '../services/threat/urlScan.service.js';
 import type {
+  StaticFileIndicatorCode,
+  SupportedFileExtension,
+} from '../domain/threat/fileAnalyzer.js';
+import type {
+  FileScanOutput,
+  SanitizedFileSummary,
+} from '../services/threat/fileScan.service.js';
+import type {
   MessageChannel,
   MessageScanOutput,
   SanitizedMessageSummary,
@@ -63,6 +71,7 @@ export interface PersistedScanSummary {
   assessmentLevel: AssessmentLevel;
   target?: SanitizedScanTarget;
   messageSummary?: SanitizedMessageSummary;
+  fileSummary?: SanitizedFileSummary;
   evidenceCount: number;
   createdAt: string;
   expiresAt: string;
@@ -148,6 +157,10 @@ export interface ScanRepository {
   persistMessageScan(
     firebaseUid: string,
     output: MessageScanOutput,
+  ): Promise<PersistScanResult>;
+  persistFileScan(
+    firebaseUid: string,
+    output: FileScanOutput,
   ): Promise<PersistScanResult>;
   listUserScans(query: ListScansQuery): Promise<PaginatedScansResult>;
   findScanWithEvidence(
@@ -262,6 +275,20 @@ function toPersistedScanSummary(doc: ScanDocument): PersistedScanSummary {
           },
         }
       : {}),
+    ...(doc.fileSummary
+      ? {
+          fileSummary: {
+            fileExtension: doc.fileSummary
+              .fileExtension as SupportedFileExtension,
+            detectedMimeType: doc.fileSummary.detectedMimeType,
+            sizeBytes: doc.fileSummary.sizeBytes,
+            staticIndicators: [
+              ...(doc.fileSummary.staticIndicators ?? []),
+            ] as StaticFileIndicatorCode[],
+            hashLookupPerformed: doc.fileSummary.hashLookupPerformed,
+          },
+        }
+      : {}),
     evidenceCount: doc.evidenceCount,
     createdAt: new Date(doc.createdAt).toISOString(),
     expiresAt: new Date(doc.expiresAt).toISOString(),
@@ -331,6 +358,7 @@ interface NewScanInput {
   assessmentLevel: AssessmentLevel;
   target?: SanitizedScanTarget;
   messageSummary?: SanitizedMessageSummary;
+  fileSummary?: SanitizedFileSummary;
   evidenceCount: number;
   providerStatus: ProviderStatusSummary[];
   appliedRules: string[];
@@ -373,6 +401,14 @@ function toPersistedScanRecordFromInput(doc: NewScanInput): PersistedScanRecord 
           messageSummary: {
             ...doc.messageSummary,
             detectedCategories: [...doc.messageSummary.detectedCategories],
+          },
+        }
+      : {}),
+    ...(doc.fileSummary
+      ? {
+          fileSummary: {
+            ...doc.fileSummary,
+            staticIndicators: [...doc.fileSummary.staticIndicators],
           },
         }
       : {}),
@@ -476,6 +512,49 @@ export class MongooseScanRepository implements ScanRepository {
 
     const evidenceDocs: NewDetailedEvidenceInput[] = output.evidenceSummary.map(
       (ev) => this.toEvidenceInput(output.scanId, uid, ev, false),
+    );
+
+    return this.persistScanAndEvidence(scanDoc, evidenceDocs);
+  }
+
+  async persistFileScan(
+    firebaseUid: string,
+    output: FileScanOutput,
+  ): Promise<PersistScanResult> {
+    const uid = assertNonEmptyUid(firebaseUid);
+    const createdAt = parseValidDate(output.createdAt, 'output.createdAt');
+    const scanExpiresAt = new Date(
+      createdAt.getTime() + SCAN_RETENTION_DAYS * MS_PER_DAY,
+    );
+
+    const scanDoc: NewScanInput = {
+      scanId: output.scanId,
+      firebaseUid: uid,
+      scanType: 'FILE',
+      verdict: output.verdict,
+      assessmentLevel: output.assessmentLevel,
+      fileSummary: {
+        fileExtension: output.fileSummary.fileExtension,
+        detectedMimeType: output.fileSummary.detectedMimeType,
+        sizeBytes: output.fileSummary.sizeBytes,
+        staticIndicators: [...output.fileSummary.staticIndicators],
+        hashLookupPerformed: output.fileSummary.hashLookupPerformed,
+      },
+      evidenceCount: output.evidenceSummary.length,
+      providerStatus: output.providerStatus.map((status) => ({
+        providerName: status.providerName,
+        available: status.available,
+        queryStatus: status.queryStatus,
+        errorCategory: status.errorCategory,
+      })),
+      appliedRules: [...output.appliedRules],
+      explanation: output.explanation,
+      createdAt,
+      expiresAt: scanExpiresAt,
+    };
+
+    const evidenceDocs: NewDetailedEvidenceInput[] = output.evidenceSummary.map(
+      (ev) => this.toEvidenceInput(output.scanId, uid, ev, true),
     );
 
     return this.persistScanAndEvidence(scanDoc, evidenceDocs);

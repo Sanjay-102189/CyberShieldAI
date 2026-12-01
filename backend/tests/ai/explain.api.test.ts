@@ -1023,6 +1023,7 @@ describe('POST /api/v1/scans/:scanId/explain', () => {
       ],
       scanRepository: {
         persistUrlScan: vi.fn(),
+        persistFileScan: vi.fn(),
         listUserScans: vi.fn(),
         saveAIExplanationIfAbsent: vi.fn(async () => null),
         findScanWithEvidence: vi.fn(async () => ({

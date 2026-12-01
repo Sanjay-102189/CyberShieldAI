@@ -34,6 +34,7 @@ import {
 } from './services/threat/providerQuotaCache.js';
 import type { ScanApplicationRepository } from './services/threat/scanApplication.service.js';
 import { ScanApplicationService } from './services/threat/scanApplication.service.js';
+import { FileScanService } from './services/threat/fileScan.service.js';
 import { MessageScanService } from './services/threat/messageScan.service.js';
 import { UrlScanService } from './services/threat/urlScan.service.js';
 import { VirusTotalProvider } from './services/threat/virusTotalProvider.js';
@@ -54,7 +55,13 @@ export interface CreateAppOptions {
     | 'getScanDetails'
     | 'deleteScan'
     | 'deleteAllScans'
-  >;
+  > &
+    Partial<
+      Pick<
+        ScanApplicationService,
+        'saveAIExplanation' | 'executeAndPersistFileScan'
+      >
+    >;
   aiExplanationProviders?: readonly AIExplanationProvider[];
   aiExplanationService?: Pick<AIExplanationService, 'explainScan'>;
   geminiFetchFn?: typeof fetch;
@@ -65,6 +72,7 @@ export interface CreateAppOptions {
   bulkDeleteRateLimitMax?: number;
   explainRateLimitWindowMs?: number;
   explainRateLimitMax?: number;
+  maxConcurrentFileScans?: number;
 }
 
 function buildVirusTotalProvider(
@@ -136,11 +144,16 @@ function resolveScanApplicationService(
 
     const urlScanService = new UrlScanService({ providers });
     const messageScanService = new MessageScanService({ urlScanService });
+    const fileScanService = new FileScanService({
+      providers,
+      hashLookupEnabledByConfig: env.VIRUSTOTAL_ENABLED,
+    });
     const scanRepository =
       options.scanRepository ?? new MongooseScanRepository();
     return new ScanApplicationService({
       urlScanService,
       messageScanService,
+      fileScanService,
       scanRepository,
     });
   }
@@ -156,10 +169,15 @@ function resolveScanApplicationService(
       : [new MockThreatIntelProvider()]);
   const urlScanService = new UrlScanService({ providers });
   const messageScanService = new MessageScanService({ urlScanService });
+  const fileScanService = new FileScanService({
+    providers,
+    hashLookupEnabledByConfig: env.VIRUSTOTAL_ENABLED,
+  });
   const scanRepository = options.scanRepository ?? new MongooseScanRepository();
   return new ScanApplicationService({
     urlScanService,
     messageScanService,
+    fileScanService,
     scanRepository,
   });
 }
@@ -354,6 +372,7 @@ export function createApp(env: AppEnv, options: CreateAppOptions = {}): Express 
       bulkDeleteRateLimitMax: options.bulkDeleteRateLimitMax,
       explainRateLimitWindowMs: options.explainRateLimitWindowMs,
       explainRateLimitMax: options.explainRateLimitMax,
+      maxConcurrentFileScans: options.maxConcurrentFileScans,
     }),
   );
 

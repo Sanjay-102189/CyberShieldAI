@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { z } from 'zod';
+import { FileValidationError } from '../domain/threat/fileAnalyzer.js';
 import {
   MAX_MESSAGE_LENGTH,
   MessageValidationError,
@@ -78,7 +79,12 @@ export function createScanController(
     | 'deleteScan'
     | 'deleteAllScans'
   > &
-    Partial<Pick<ScanApplicationService, 'saveAIExplanation'>>,
+    Partial<
+      Pick<
+        ScanApplicationService,
+        'saveAIExplanation' | 'executeAndPersistFileScan'
+      >
+    >,
   aiExplanationService?: Pick<AIExplanationService, 'explainScan'>,
 ) {
   return {
@@ -219,6 +225,125 @@ export function createScanController(
         }
 
         if (err instanceof MessageValidationError) {
+          next(new AppError('VAL_001', err.message, 400));
+          return;
+        }
+
+        next(err);
+      } finally {
+        res.removeListener('close', onResponseClose);
+      }
+    },
+
+    async scanFile(
+      req: Request,
+      res: Response,
+      next: NextFunction,
+    ): Promise<void> {
+      const uid = req.account?.uid;
+      if (!uid) {
+        next(new AppError('AUTH_001', 'Authentication required', 401));
+        return;
+      }
+
+      if (!scanApplicationService.executeAndPersistFileScan) {
+        next(
+          new AppError(
+            'INTERNAL_001',
+            'File scanning service is not configured',
+            503,
+          ),
+        );
+        return;
+      }
+
+      const uploadedFile = (
+        req as Request & { file?: { originalname: string; buffer: Buffer } }
+      ).file;
+      if (!uploadedFile) {
+        next(new AppError('VAL_001', 'A file upload is required', 400));
+        return;
+      }
+
+      const rawAllowHashLookup = (req.body as Record<string, unknown> | undefined)
+        ?.allowHashLookup;
+      let allowHashLookup = false;
+      if (rawAllowHashLookup !== undefined) {
+        if (rawAllowHashLookup === 'true') {
+          allowHashLookup = true;
+        } else if (rawAllowHashLookup === 'false') {
+          allowHashLookup = false;
+        } else {
+          next(
+            new AppError(
+              'VAL_001',
+              'allowHashLookup must be "true" or "false"',
+              400,
+            ),
+          );
+          return;
+        }
+      }
+
+      const abortController = new AbortController();
+      const onResponseClose = (): void => {
+        if (!res.writableEnded) {
+          abortController.abort('Client disconnected');
+        }
+      };
+
+      res.once('close', onResponseClose);
+
+      try {
+        if (
+          abortController.signal.aborted ||
+          res.writableEnded ||
+          res.destroyed
+        ) {
+          return;
+        }
+
+        const result =
+          await scanApplicationService.executeAndPersistFileScan(
+            uid,
+            {
+              fileName: uploadedFile.originalname,
+              buffer: uploadedFile.buffer,
+              allowHashLookup,
+            },
+            abortController.signal,
+          );
+
+        if (
+          abortController.signal.aborted ||
+          res.writableEnded ||
+          res.destroyed
+        ) {
+          return;
+        }
+
+        res.status(result.persisted ? 201 : 200).json({
+          success: true,
+          data: result,
+        });
+      } catch (err) {
+        if (
+          abortController.signal.aborted ||
+          res.writableEnded ||
+          res.destroyed
+        ) {
+          return;
+        }
+
+        if (err instanceof Error && err.name === 'AbortError') {
+          return;
+        }
+
+        if (err instanceof FileValidationError) {
+          if (err.code === 'FILE_TOO_LARGE') {
+            next(new AppError('PAYLOAD_TOO_LARGE', err.message, 413));
+            return;
+          }
           next(new AppError('VAL_001', err.message, 400));
           return;
         }

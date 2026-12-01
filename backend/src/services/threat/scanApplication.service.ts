@@ -21,6 +21,12 @@ import type {
   UrlScanService,
 } from './urlScan.service.js';
 import type {
+  FileScanOutput,
+  FileScanRequest,
+  FileScanService,
+  SanitizedFileSummary,
+} from './fileScan.service.js';
+import type {
   MessageScanOutput,
   MessageScanRequest,
   MessageScanService,
@@ -61,6 +67,20 @@ export type MessageScanApplicationResult =
   | PersistedMessageScanApplicationResult
   | UnpersistedMessageScanApplicationResult;
 
+export interface PersistedFileScanApplicationResult extends FileScanOutput {
+  persisted: true;
+  expiresAt: string;
+}
+
+export interface UnpersistedFileScanApplicationResult extends FileScanOutput {
+  persisted: false;
+  persistenceWarning: string;
+}
+
+export type FileScanApplicationResult =
+  | PersistedFileScanApplicationResult
+  | UnpersistedFileScanApplicationResult;
+
 export type ListScansApplicationQuery = Omit<ListScansQuery, 'firebaseUid'>;
 
 export interface ScanDetailApplicationResult {
@@ -70,6 +90,7 @@ export interface ScanDetailApplicationResult {
   assessmentLevel: AssessmentLevel;
   target?: SanitizedScanTarget;
   messageSummary?: SanitizedMessageSummary;
+  fileSummary?: SanitizedFileSummary;
   evidenceAvailable: boolean;
   evidenceRetentionExpired: boolean;
   evidenceSummary: ThreatEvidence[];
@@ -90,11 +111,14 @@ export type ScanApplicationRepository = Pick<
   | 'deleteUserScan'
   | 'deleteAllUserScans'
 > &
-  Partial<Pick<ScanRepository, 'saveAIExplanationIfAbsent'>>;
+  Partial<
+    Pick<ScanRepository, 'saveAIExplanationIfAbsent' | 'persistFileScan'>
+  >;
 
 export interface ScanApplicationServiceOptions {
   urlScanService: Pick<UrlScanService, 'scanUrl'>;
   messageScanService?: Pick<MessageScanService, 'scanMessage'>;
+  fileScanService?: Pick<FileScanService, 'scanFile'>;
   scanRepository: ScanApplicationRepository;
 }
 
@@ -125,11 +149,13 @@ function assertNonEmptyFirebaseUid(firebaseUid: string): string {
 export class ScanApplicationService {
   private readonly urlScanService: Pick<UrlScanService, 'scanUrl'>;
   private readonly messageScanService?: Pick<MessageScanService, 'scanMessage'>;
+  private readonly fileScanService?: Pick<FileScanService, 'scanFile'>;
   private readonly scanRepository: ScanApplicationRepository;
 
   constructor(options: ScanApplicationServiceOptions) {
     this.urlScanService = options.urlScanService;
     this.messageScanService = options.messageScanService;
+    this.fileScanService = options.fileScanService;
     this.scanRepository = options.scanRepository;
   }
 
@@ -221,6 +247,57 @@ export class ScanApplicationService {
     }
   }
 
+  async executeAndPersistFileScan(
+    firebaseUid: string,
+    request: FileScanRequest,
+    signal?: AbortSignal,
+  ): Promise<FileScanApplicationResult> {
+    if (signal?.aborted) {
+      throw createAbortError(signal.reason);
+    }
+
+    if (!this.fileScanService) {
+      throw new Error('FileScanService is not configured');
+    }
+
+    const uid = assertNonEmptyFirebaseUid(firebaseUid);
+
+    const scanOutput = await this.fileScanService.scanFile(request, signal);
+
+    if (signal?.aborted) {
+      throw createAbortError(signal.reason);
+    }
+
+    if (!this.scanRepository.persistFileScan) {
+      return {
+        ...scanOutput,
+        persisted: false,
+        persistenceWarning: PERSISTENCE_WARNING_MESSAGE,
+      };
+    }
+
+    try {
+      const persistedResult = await this.scanRepository.persistFileScan(
+        uid,
+        scanOutput,
+      );
+      return {
+        ...scanOutput,
+        persisted: true,
+        expiresAt: persistedResult.scan.expiresAt,
+      };
+    } catch (err) {
+      if (err instanceof ScanPersistenceError) {
+        return {
+          ...scanOutput,
+          persisted: false,
+          persistenceWarning: PERSISTENCE_WARNING_MESSAGE,
+        };
+      }
+      throw err;
+    }
+  }
+
   async listScans(
     firebaseUid: string,
     query: ListScansApplicationQuery = {},
@@ -255,6 +332,9 @@ export class ScanApplicationService {
       ...(detail.scan.target !== undefined ? { target: detail.scan.target } : {}),
       ...(detail.scan.messageSummary !== undefined
         ? { messageSummary: detail.scan.messageSummary }
+        : {}),
+      ...(detail.scan.fileSummary !== undefined
+        ? { fileSummary: detail.scan.fileSummary }
         : {}),
       evidenceAvailable: detail.evidenceAvailable,
       evidenceRetentionExpired: detail.evidenceRetentionExpired,

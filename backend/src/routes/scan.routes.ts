@@ -6,6 +6,8 @@ import {
 } from 'express';
 import rateLimit from 'express-rate-limit';
 import type { Model } from 'mongoose';
+import multer from 'multer';
+import { MAX_FILE_BYTES } from '../domain/threat/fileAnalyzer.js';
 import {
   createScanController,
   listScansQuerySchema,
@@ -35,6 +37,12 @@ export const BULK_DELETE_RATE_LIMIT_WINDOW_MS = 300_000;
 export const BULK_DELETE_RATE_LIMIT_MAX = 2;
 export const AI_EXPLAIN_RATE_LIMIT_WINDOW_MS = 60_000;
 export const AI_EXPLAIN_RATE_LIMIT_MAX = 5;
+/**
+ * Per-process limit on concurrent in-flight file scans (not a distributed
+ * cluster-wide limit across multiple backend instances).
+ */
+export const MAX_IN_FLIGHT_FILE_SCANS = 4;
+export const MAX_MULTIPART_OVERHEAD_BYTES = 64 * 1024;
 
 export interface ScanRouterOptions {
   verifyTokenFn?: VerifyIdTokenFn;
@@ -47,7 +55,13 @@ export interface ScanRouterOptions {
     | 'getScanDetails'
     | 'deleteScan'
     | 'deleteAllScans'
-  >;
+  > &
+    Partial<
+      Pick<
+        ScanApplicationService,
+        'saveAIExplanation' | 'executeAndPersistFileScan'
+      >
+    >;
   aiExplanationService?: Pick<AIExplanationService, 'explainScan'>;
   scanRateLimitWindowMs?: number;
   scanRateLimitMax?: number;
@@ -55,6 +69,7 @@ export interface ScanRouterOptions {
   bulkDeleteRateLimitMax?: number;
   explainRateLimitWindowMs?: number;
   explainRateLimitMax?: number;
+  maxConcurrentFileScans?: number;
 }
 
 export function validateScanRateLimitConfig(
@@ -201,6 +216,104 @@ export function createScanRouter(options: ScanRouterOptions): Router {
     max: options.explainRateLimitMax,
   });
 
+  const maxConcurrentFileScans =
+    options.maxConcurrentFileScans ?? MAX_IN_FLIGHT_FILE_SCANS;
+  if (!Number.isInteger(maxConcurrentFileScans) || maxConcurrentFileScans <= 0) {
+    throw new RangeError(
+      'maxConcurrentFileScans must be a positive finite integer',
+    );
+  }
+
+  let inFlightFileScans = 0;
+  const fileScanConcurrencyGuard = (
+    _req: Request,
+    res: Response,
+    next: NextFunction,
+  ): void => {
+    if (inFlightFileScans >= maxConcurrentFileScans) {
+      res.setHeader('Retry-After', '5');
+      next(
+        new AppError(
+          'SRV_BUSY',
+          'File scanning capacity reached, please retry shortly',
+          503,
+        ),
+      );
+      return;
+    }
+
+    inFlightFileScans += 1;
+    let released = false;
+    const release = (): void => {
+      if (released) return;
+      released = true;
+      inFlightFileScans = Math.max(0, inFlightFileScans - 1);
+    };
+
+    res.once('finish', release);
+    res.once('close', release);
+    next();
+  };
+
+  const uploadSingleFile = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      files: 1,
+      fileSize: MAX_FILE_BYTES,
+      fields: 2,
+      fieldNameSize: 64,
+      fieldSize: 1024,
+      parts: 3,
+      headerPairs: 50,
+    },
+  }).single('file');
+
+  const multipartFileUpload = (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): void => {
+    const rawContentLength = req.headers['content-length'];
+    if (typeof rawContentLength === 'string') {
+      const parsedLength = Number(rawContentLength);
+      if (
+        Number.isFinite(parsedLength) &&
+        parsedLength > MAX_FILE_BYTES + MAX_MULTIPART_OVERHEAD_BYTES
+      ) {
+        next(
+          new AppError(
+            'PAYLOAD_TOO_LARGE',
+            `Uploaded file exceeds maximum allowed size of ${MAX_FILE_BYTES} bytes`,
+            413,
+          ),
+        );
+        return;
+      }
+    }
+
+    uploadSingleFile(req, res, (err: unknown) => {
+      if (!err) {
+        next();
+        return;
+      }
+      if (err instanceof multer.MulterError) {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          next(
+            new AppError(
+              'PAYLOAD_TOO_LARGE',
+              `Uploaded file exceeds maximum allowed size of ${MAX_FILE_BYTES} bytes`,
+              413,
+            ),
+          );
+          return;
+        }
+        next(new AppError('VAL_001', 'Invalid multipart upload request', 400));
+        return;
+      }
+      next(new AppError('VAL_001', 'Malformed multipart upload request', 400));
+    });
+  };
+
   router.post(
     '/url',
     authenticate,
@@ -219,6 +332,17 @@ export function createScanRouter(options: ScanRouterOptions): Router {
     ...scanUrlRateLimiter,
     validateBody(messageScanBodySchema),
     controller.scanMessage,
+  );
+
+  router.post(
+    '/file',
+    authenticate,
+    requireVerifiedEmail,
+    requireActiveAccount,
+    ...scanUrlRateLimiter,
+    fileScanConcurrencyGuard,
+    multipartFileUpload,
+    controller.scanFile,
   );
 
   router.get(

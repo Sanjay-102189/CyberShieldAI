@@ -524,4 +524,58 @@ describe('AIExplanationService', () => {
       },
     );
   });
+
+  describe('buildMinimizedAIInput evidenceAvailable consistency', () => {
+    it('sets evidenceAvailable to false when evidenceSummary is empty even if detail.evidenceAvailable is true', () => {
+      for (const scanType of ['FILE', 'URL', 'MESSAGE'] as const) {
+        const input = buildMinimizedAIInput(
+          makeScanDetail({
+            scanType,
+            verdict: 'INCONCLUSIVE',
+            assessmentLevel: 'INSUFFICIENT_EVIDENCE',
+            evidenceAvailable: true,
+            evidenceRetentionExpired: false,
+            evidenceSummary: [],
+          }),
+        );
+        expect(input.evidenceAvailable).toBe(false);
+        expect(input.evidenceRetentionExpired).toBe(false);
+        expect(input.evidenceCount).toBe(0);
+      }
+    });
+
+    it('sets evidenceAvailable to true when evidenceSummary is non-empty and retention is available', () => {
+      for (const scanType of ['FILE', 'URL', 'MESSAGE'] as const) {
+        const input = buildMinimizedAIInput(
+          makeScanDetail({
+            scanType,
+            evidenceAvailable: true,
+            evidenceRetentionExpired: false,
+          }),
+        );
+        expect(input.evidenceAvailable).toBe(true);
+        expect(input.evidenceCount).toBe(1);
+      }
+    });
+
+    it('sets evidenceAvailable to false when retention is expired or unavailable', () => {
+      const expired = buildMinimizedAIInput(
+        makeScanDetail({
+          evidenceAvailable: false,
+          evidenceRetentionExpired: true,
+          evidenceSummary: [],
+        }),
+      );
+      expect(expired.evidenceAvailable).toBe(false);
+      expect(expired.evidenceRetentionExpired).toBe(true);
+
+      const unavailableWithItems = buildMinimizedAIInput(
+        makeScanDetail({
+          evidenceAvailable: false,
+          evidenceRetentionExpired: false,
+        }),
+      );
+      expect(unavailableWithItems.evidenceAvailable).toBe(false);
+    });
+  });
 });

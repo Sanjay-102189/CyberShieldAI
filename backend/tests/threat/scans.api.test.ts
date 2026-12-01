@@ -178,6 +178,25 @@ function createInMemoryPersistRepo() {
         scan: structuredClone(scan),
       };
     },
+    async persistFileScan(firebaseUid, output) {
+      const createdMs = Date.parse(output.createdAt);
+      const expiresAt = new Date(createdMs + 90 * 86_400_000).toISOString();
+      const scan: PersistedScanRecord = {
+        scanId: output.scanId,
+        scanType: 'FILE',
+        verdict: output.verdict,
+        assessmentLevel: output.assessmentLevel,
+        fileSummary: output.fileSummary,
+        evidenceCount: output.evidenceSummary.length,
+        providerStatus: output.providerStatus,
+        appliedRules: output.appliedRules,
+        explanation: output.explanation,
+        createdAt: output.createdAt,
+        expiresAt,
+      };
+      records.push({ _id: nextId++, uid: firebaseUid, scan, evidence: [] });
+      return { persisted: true, scan: structuredClone(scan) };
+    },
     async listUserScans(query: ListScansQuery): Promise<PaginatedScansResult> {
       if (failNextRead) {
         failNextRead = false;

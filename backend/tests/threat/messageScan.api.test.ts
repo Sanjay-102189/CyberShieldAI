@@ -169,6 +169,9 @@ function createInMemoryScanRepo() {
         },
       };
     },
+    async persistFileScan() {
+      throw new Error('Not used in messageScan.api.test.ts');
+    },
     async findScanWithEvidence(firebaseUid, scanId) {
       const found = scans.get(scanId);
       if (!found || found.uid !== firebaseUid) return null;

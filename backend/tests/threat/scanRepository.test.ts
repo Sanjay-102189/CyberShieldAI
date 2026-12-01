@@ -1021,4 +1021,129 @@ describe('MongooseScanRepository & Atomic Persistence', () => {
     });
     expect(invalidSchemaDoc.validateSync()).toBeDefined();
   });
+
+  it('persists FILE scans with fileSummary, enforces schema exclusivity, and omits filename/sha256', async () => {
+    const fileScanId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const createdAt = '2026-11-30T10:00:00.000Z';
+
+    const persisted = await repo.persistFileScan('user-file-1', {
+      scanId: fileScanId,
+      scanType: 'FILE',
+      verdict: 'SUSPICIOUS',
+      assessmentLevel: 'INSUFFICIENT_EVIDENCE',
+      fileSummary: {
+        fileExtension: 'pdf',
+        detectedMimeType: 'application/pdf',
+        sizeBytes: 2048,
+        staticIndicators: ['PDF_JAVASCRIPT'],
+        hashLookupPerformed: false,
+      },
+      evidenceSummary: [
+        {
+          source: 'file-static-analyzer',
+          origin: 'LOCAL',
+          indicatorType: 'STATIC_INDICATOR',
+          indicatorValue: 'PDF_JAVASCRIPT',
+          severity: 'MEDIUM',
+          confidence: 'MEDIUM',
+          reliability: 'MEDIUM',
+          timestamp: createdAt,
+          explanation: 'PDF structure contains embedded JavaScript action markers.',
+        },
+      ],
+      appliedRules: ['SUSPICIOUS_INDICATORS_PRESENT'],
+      explanation: 'Suspicious PDF static indicators observed.',
+      providerStatus: [],
+      createdAt,
+    });
+
+    expect(persisted.persisted).toBe(true);
+    expect(persisted.scan.target).toBeUndefined();
+    expect(persisted.scan.messageSummary).toBeUndefined();
+    expect(persisted.scan.fileSummary).toEqual({
+      fileExtension: 'pdf',
+      detectedMimeType: 'application/pdf',
+      sizeBytes: 2048,
+      staticIndicators: ['PDF_JAVASCRIPT'],
+      hashLookupPerformed: false,
+    });
+
+    const detail = await repo.findScanWithEvidence(
+      'user-file-1',
+      fileScanId,
+      new Date('2026-12-01T00:00:00.000Z'),
+    );
+    expect(detail?.scan.fileSummary?.fileExtension).toBe('pdf');
+    expect(detail?.evidence[0]?.indicatorValue).toBe('PDF_JAVASCRIPT');
+
+    // Non-owner cannot read FILE scan
+    expect(
+      await repo.findScanWithEvidence(
+        'other-user',
+        fileScanId,
+        new Date('2026-12-01T00:00:00.000Z'),
+      ),
+    ).toBeNull();
+
+    // Schema forbids fileSummary on URL/MESSAGE and forbids target on FILE
+    const invalidFileWithTarget = new ScanModel({
+      scanId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      firebaseUid: 'user-file-1',
+      scanType: 'FILE',
+      verdict: 'INCONCLUSIVE',
+      assessmentLevel: 'INSUFFICIENT_EVIDENCE',
+      target: {
+        sanitizedUrl: 'https://example.com/',
+        hostname: 'example.com',
+        originalScheme: 'https',
+        port: '',
+        isIpLiteral: false,
+        redactedQueryParams: [],
+      },
+      fileSummary: {
+        fileExtension: 'pdf',
+        detectedMimeType: 'application/pdf',
+        sizeBytes: 100,
+        staticIndicators: [],
+        hashLookupPerformed: false,
+      },
+      evidenceCount: 0,
+      providerStatus: [],
+      appliedRules: ['NO_PROVIDER_EVIDENCE'],
+      explanation: 'Inconclusive.',
+      createdAt: new Date(createdAt),
+      expiresAt: new Date(Date.parse(createdAt) + 90 * 86_400_000),
+    });
+    expect(invalidFileWithTarget.validateSync()).toBeDefined();
+
+    const invalidUrlWithFileSummary = new ScanModel({
+      scanId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      firebaseUid: 'user-file-1',
+      scanType: 'URL',
+      verdict: 'INCONCLUSIVE',
+      assessmentLevel: 'INSUFFICIENT_EVIDENCE',
+      target: {
+        sanitizedUrl: 'https://example.com/',
+        hostname: 'example.com',
+        originalScheme: 'https',
+        port: '',
+        isIpLiteral: false,
+        redactedQueryParams: [],
+      },
+      fileSummary: {
+        fileExtension: 'pdf',
+        detectedMimeType: 'application/pdf',
+        sizeBytes: 100,
+        staticIndicators: [],
+        hashLookupPerformed: false,
+      },
+      evidenceCount: 0,
+      providerStatus: [],
+      appliedRules: ['NO_PROVIDER_EVIDENCE'],
+      explanation: 'Inconclusive.',
+      createdAt: new Date(createdAt),
+      expiresAt: new Date(Date.parse(createdAt) + 90 * 86_400_000),
+    });
+    expect(invalidUrlWithFileSummary.validateSync()).toBeDefined();
+  });
 });
