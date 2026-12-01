@@ -239,5 +239,75 @@ void main() {
         );
       },
     );
+
+    test(
+      'scanFile sends multipart FormData with allowHashLookup field and parses FILE ScanResult',
+      () async {
+        RequestOptions? capturedOptions;
+        final dio = Dio(BaseOptions(baseUrl: 'https://api.example.com'))
+          ..httpClientAdapter = _FakeHttpClientAdapter((options) async {
+            capturedOptions = options;
+            return _jsonBody({
+              'success': true,
+              'data': {
+                'scanId': '33333333-4444-4555-8666-777777777777',
+                'scanType': 'FILE',
+                'verdict': 'INCONCLUSIVE',
+                'assessmentLevel': 'INSUFFICIENT_EVIDENCE',
+                'fileSummary': {
+                  'fileExtension': 'pdf',
+                  'detectedMimeType': 'application/pdf',
+                  'sizeBytes': 12,
+                  'staticIndicators': <String>[],
+                  'hashLookupPerformed': false,
+                },
+                'evidenceSummary': const [],
+                'appliedRules': ['NO_PROVIDER_EVIDENCE'],
+                'explanation': 'No reputation provider queried.',
+                'providerStatus': const [],
+                'createdAt': '2026-12-01T10:00:00.000Z',
+                'persisted': true,
+              },
+            }, 201);
+          });
+
+        final dataSource = ScanRemoteDataSource(dio);
+        final res = await dataSource.scanFile(
+          fileName: 'report.pdf',
+          bytes: [0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37],
+          sizeBytes: 8,
+          allowHashLookup: false,
+        );
+
+        expect(capturedOptions?.path, '/api/v1/scans/file');
+        expect(capturedOptions?.method, 'POST');
+        expect(capturedOptions?.data, isA<FormData>());
+        final form = capturedOptions!.data as FormData;
+        expect(form.files.single.key, 'file');
+        expect(form.files.single.value.filename, 'report.pdf');
+        expect(
+          form.fields.any(
+            (e) => e.key == 'allowHashLookup' && e.value == 'false',
+          ),
+          isTrue,
+        );
+        expect(res.scanType, ScanType.file);
+        expect(res.fileSummary?.hashLookupPerformed, isFalse);
+
+        await dataSource.scanFile(
+          fileName: 'report.pdf',
+          bytes: [0x25, 0x50, 0x44, 0x46, 0x2d],
+          sizeBytes: 5,
+          allowHashLookup: true,
+        );
+        final formOptIn = capturedOptions!.data as FormData;
+        expect(
+          formOptIn.fields.any(
+            (e) => e.key == 'allowHashLookup' && e.value == 'true',
+          ),
+          isTrue,
+        );
+      },
+    );
   });
 }

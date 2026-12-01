@@ -186,5 +186,57 @@ void main() {
       expect(withAi.aiExplanation!.providerName, 'gemini');
       expect(withAi.aiExplanation!.riskLevel, RiskLevel.high);
     });
+
+    test('parses FILE ScanResult and ScanHistoryItem with fileSummary', () {
+      final fileScanJson = {
+        'scanId': '22222222-3333-4444-8555-666666666666',
+        'scanType': 'FILE',
+        'verdict': 'SUSPICIOUS',
+        'assessmentLevel': 'INSUFFICIENT_EVIDENCE',
+        'fileSummary': {
+          'fileExtension': 'pdf',
+          'detectedMimeType': 'application/pdf',
+          'sizeBytes': 4096,
+          'staticIndicators': ['PDF_JAVASCRIPT'],
+          'hashLookupPerformed': false,
+        },
+        'evidenceSummary': <dynamic>[],
+        'appliedRules': ['SUSPICIOUS_INDICATORS_PRESENT'],
+        'explanation': 'Suspicious PDF indicators detected.',
+        'providerStatus': <dynamic>[],
+        'createdAt': '2026-12-01T10:00:00.000Z',
+        'persisted': true,
+      };
+
+      final result = ScanResult.fromJson(fileScanJson);
+      expect(result.scanType, ScanType.file);
+      expect(result.target, isNull);
+      expect(result.messageSummary, isNull);
+      expect(result.fileSummary, isNotNull);
+      expect(result.fileSummary!.fileExtension, 'pdf');
+      expect(result.fileSummary!.detectedMimeType, 'application/pdf');
+      expect(result.fileSummary!.sizeBytes, 4096);
+      expect(result.fileSummary!.staticIndicators, ['PDF_JAVASCRIPT']);
+      expect(result.fileSummary!.hashLookupPerformed, isFalse);
+
+      final historyItem = ScanHistoryItem.fromJson({
+        'scanId': '22222222-3333-4444-8555-666666666666',
+        'scanType': 'FILE',
+        'verdict': 'SUSPICIOUS',
+        'assessmentLevel': 'INSUFFICIENT_EVIDENCE',
+        'fileSummary': {
+          'fileExtension': 'pdf',
+          'detectedMimeType': 'application/pdf',
+          'sizeBytes': 4096,
+          'staticIndicators': ['PDF_JAVASCRIPT'],
+          'hashLookupPerformed': false,
+        },
+        'evidenceCount': 1,
+        'createdAt': '2026-12-01T10:00:00.000Z',
+        'expiresAt': '2027-03-01T10:00:00.000Z',
+      });
+      expect(historyItem.scanType, ScanType.file);
+      expect(historyItem.fileSummary?.fileExtension, 'pdf');
+    });
   });
 }

@@ -59,6 +59,17 @@ class _FakeScanRepository implements ScanRepository {
     String scanId, {
     CancelToken? cancelToken,
   }) => throw UnimplementedError();
+
+  @override
+  Future<ScanResult> scanFile({
+    required String fileName,
+    String? filePath,
+    List<int>? bytes,
+    required int sizeBytes,
+    bool allowHashLookup = false,
+    void Function(int sent, int total)? onSendProgress,
+    CancelToken? cancelToken,
+  }) => throw UnimplementedError();
 }
 
 ScanResult _makeResult({

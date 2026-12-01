@@ -9,6 +9,7 @@ import '../../features/auth/presentation/screens/register_screen.dart';
 import '../../features/auth/presentation/screens/splash_screen.dart';
 import '../../features/auth/presentation/screens/verify_email_screen.dart';
 import '../../features/auth/presentation/screens/welcome_screen.dart';
+import '../../features/scans/presentation/screens/file_scan_screen.dart';
 import '../../features/scans/presentation/screens/message_scan_screen.dart';
 import '../../features/scans/presentation/screens/scan_detail_screen.dart';
 import '../../features/scans/presentation/screens/scan_history_screen.dart';
@@ -113,6 +114,11 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         path: AppRoutes.scanMessage,
         name: AppRoutes.scanMessageName,
         builder: (context, state) => const MessageScanScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.scanFile,
+        name: AppRoutes.scanFileName,
+        builder: (context, state) => const FileScanScreen(),
       ),
       GoRoute(
         path: AppRoutes.scans,

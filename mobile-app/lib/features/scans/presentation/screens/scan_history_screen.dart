@@ -95,6 +95,11 @@ class _ScanHistoryScreenState extends ConsumerState<ScanHistoryScreen> {
           '${summary.characterLength} chars • '
           '${summary.scannedUrlCount} URL(s)';
     }
+    if (item.scanType == ScanType.file && item.fileSummary != null) {
+      final summary = item.fileSummary!;
+      return 'Format: ${summary.fileExtension.toUpperCase()} • '
+          '${summary.sizeBytes} B';
+    }
     if (item.target != null) {
       return item.target!.hostname;
     }
@@ -158,6 +163,8 @@ class _ScanHistoryScreenState extends ConsumerState<ScanHistoryScreen> {
                             leading: Icon(
                               item.scanType == ScanType.message
                                   ? Icons.sms_outlined
+                                  : item.scanType == ScanType.file
+                                  ? Icons.insert_drive_file_outlined
                                   : Icons.link,
                               color: color,
                             ),

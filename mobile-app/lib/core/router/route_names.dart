@@ -10,6 +10,7 @@ class AppRoutes {
   static const String verifyEmail = '/verify-email';
   static const String home = '/home';
   static const String scanMessage = '/home/scan-message';
+  static const String scanFile = '/home/scan-file';
   static const String scans = '/home/scans';
   static const String scanDetail = '/home/scans/:scanId';
 
@@ -21,6 +22,7 @@ class AppRoutes {
   static const String verifyEmailName = 'verify-email';
   static const String homeName = 'home';
   static const String scanMessageName = 'scan-message';
+  static const String scanFileName = 'scan-file';
   static const String scansName = 'scans';
   static const String scanDetailName = 'scan-detail';
 

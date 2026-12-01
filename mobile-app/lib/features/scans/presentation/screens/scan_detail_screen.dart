@@ -199,6 +199,33 @@ class _ScanDetailScreenState extends ConsumerState<ScanDetailScreen> {
                                 ),
                               ),
                             ],
+                            if (_detail!.fileSummary != null) ...[
+                              const SizedBox(height: AppSpacing.sm),
+                              Text(
+                                'Format: ${_detail!.fileSummary!.fileExtension.toUpperCase()} '
+                                '(${_detail!.fileSummary!.detectedMimeType}) • '
+                                'Size: ${_detail!.fileSummary!.sizeBytes} B',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              Text(
+                                'External hash lookup: ${_detail!.fileSummary!.hashLookupPerformed ? 'Performed' : 'Not performed'}',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              if (_detail!
+                                  .fileSummary!
+                                  .staticIndicators
+                                  .isNotEmpty)
+                                Text(
+                                  'Indicators: ${_detail!.fileSummary!.staticIndicators.join(', ')}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                            ],
                           ],
                         ),
                       ),

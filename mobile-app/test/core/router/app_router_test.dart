@@ -62,6 +62,17 @@ class _FakeRouterScanRepository implements ScanRepository {
   );
 
   @override
+  Future<ScanResult> scanFile({
+    required String fileName,
+    String? filePath,
+    List<int>? bytes,
+    required int sizeBytes,
+    bool allowHashLookup = false,
+    void Function(int sent, int total)? onSendProgress,
+    CancelToken? cancelToken,
+  }) => throw UnimplementedError();
+
+  @override
   Future<ScanResult> getScanDetails(
     String scanId, {
     CancelToken? cancelToken,
@@ -471,6 +482,15 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('Scan History'), findsOneWidget);
+
+      // 4. Home -> Scan File -> Back
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Authenticated Home'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('open_file_scanner_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Scan File & Document'), findsOneWidget);
     },
   );
 }

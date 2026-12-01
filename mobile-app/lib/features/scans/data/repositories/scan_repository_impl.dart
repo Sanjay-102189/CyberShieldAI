@@ -24,6 +24,27 @@ class ScanRepositoryImpl implements ScanRepository {
   }
 
   @override
+  Future<ScanResult> scanFile({
+    required String fileName,
+    String? filePath,
+    List<int>? bytes,
+    required int sizeBytes,
+    bool allowHashLookup = false,
+    void Function(int sent, int total)? onSendProgress,
+    CancelToken? cancelToken,
+  }) {
+    return _remoteDataSource.scanFile(
+      fileName: fileName,
+      filePath: filePath,
+      bytes: bytes,
+      sizeBytes: sizeBytes,
+      allowHashLookup: allowHashLookup,
+      onSendProgress: onSendProgress,
+      cancelToken: cancelToken,
+    );
+  }
+
+  @override
   Future<PaginatedScansResult> listScans({
     int page = 1,
     int limit = 20,

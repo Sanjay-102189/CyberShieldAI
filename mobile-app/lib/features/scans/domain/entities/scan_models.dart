@@ -148,6 +148,36 @@ class MessageSummary {
   }
 }
 
+class FileSummary {
+  const FileSummary({
+    required this.fileExtension,
+    required this.detectedMimeType,
+    required this.sizeBytes,
+    required this.staticIndicators,
+    required this.hashLookupPerformed,
+  });
+
+  final String fileExtension;
+  final String detectedMimeType;
+  final int sizeBytes;
+  final List<String> staticIndicators;
+  final bool hashLookupPerformed;
+
+  factory FileSummary.fromJson(Map<String, dynamic> json) {
+    return FileSummary(
+      fileExtension: json['fileExtension'] as String,
+      detectedMimeType: json['detectedMimeType'] as String,
+      sizeBytes: json['sizeBytes'] as int,
+      staticIndicators: List<String>.unmodifiable(
+        (json['staticIndicators'] as List<dynamic>? ?? const []).map(
+          (e) => e as String,
+        ),
+      ),
+      hashLookupPerformed: (json['hashLookupPerformed'] as bool?) ?? false,
+    );
+  }
+}
+
 class ThreatEvidence {
   const ThreatEvidence({
     required this.source,
@@ -222,6 +252,7 @@ class ScanResult {
     required this.assessmentLevel,
     this.target,
     this.messageSummary,
+    this.fileSummary,
     required this.evidenceSummary,
     required this.appliedRules,
     required this.explanation,
@@ -241,6 +272,7 @@ class ScanResult {
   final AssessmentLevel assessmentLevel;
   final SanitizedScanTarget? target;
   final MessageSummary? messageSummary;
+  final FileSummary? fileSummary;
   final List<ThreatEvidence> evidenceSummary;
   final List<String> appliedRules;
   final String explanation;
@@ -268,6 +300,9 @@ class ScanResult {
           ? MessageSummary.fromJson(
               json['messageSummary'] as Map<String, dynamic>,
             )
+          : null,
+      fileSummary: json['fileSummary'] != null
+          ? FileSummary.fromJson(json['fileSummary'] as Map<String, dynamic>)
           : null,
       evidenceSummary: List<ThreatEvidence>.unmodifiable(
         (json['evidenceSummary'] as List<dynamic>? ?? const []).map(
@@ -310,6 +345,7 @@ class ScanHistoryItem {
     required this.assessmentLevel,
     this.target,
     this.messageSummary,
+    this.fileSummary,
     required this.evidenceCount,
     required this.createdAt,
     required this.expiresAt,
@@ -321,6 +357,7 @@ class ScanHistoryItem {
   final AssessmentLevel assessmentLevel;
   final SanitizedScanTarget? target;
   final MessageSummary? messageSummary;
+  final FileSummary? fileSummary;
   final int evidenceCount;
   final DateTime createdAt;
   final DateTime expiresAt;
@@ -340,6 +377,9 @@ class ScanHistoryItem {
           ? MessageSummary.fromJson(
               json['messageSummary'] as Map<String, dynamic>,
             )
+          : null,
+      fileSummary: json['fileSummary'] != null
+          ? FileSummary.fromJson(json['fileSummary'] as Map<String, dynamic>)
           : null,
       evidenceCount: json['evidenceCount'] as int,
       createdAt: DateTime.parse(json['createdAt'] as String),

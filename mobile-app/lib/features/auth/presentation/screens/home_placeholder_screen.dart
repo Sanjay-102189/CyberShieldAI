@@ -76,6 +76,15 @@ class HomePlaceholderScreen extends ConsumerWidget {
                 label: const Text('Scan Message'),
               ),
               const SizedBox(height: 12),
+              ElevatedButton.icon(
+                key: const Key('open_file_scanner_button'),
+                onPressed: isSyncReady
+                    ? () => context.push(AppRoutes.scanFile)
+                    : null,
+                icon: const Icon(Icons.upload_file_outlined),
+                label: const Text('Scan File'),
+              ),
+              const SizedBox(height: 12),
               OutlinedButton.icon(
                 key: const Key('open_scan_history_button'),
                 onPressed: isSyncReady
