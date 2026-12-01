@@ -216,7 +216,8 @@ class _FileScanScreenState extends ConsumerState<FileScanScreen> {
                         value: state.allowHashLookup,
                         onChanged: state.isLoading
                             ? null
-                            : (val) => controller.setAllowHashLookup(val ?? false),
+                            : (val) =>
+                                  controller.setAllowHashLookup(val ?? false),
                         title: const Text(
                           'Check SHA-256 reputation with VirusTotal',
                         ),
@@ -282,7 +283,9 @@ class _FileScanScreenState extends ConsumerState<FileScanScreen> {
                   elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(AppSpacing.radiusMd),
-                    side: BorderSide(color: _verdictColor(state.result!.verdict)),
+                    side: BorderSide(
+                      color: _verdictColor(state.result!.verdict),
+                    ),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(AppSpacing.md),

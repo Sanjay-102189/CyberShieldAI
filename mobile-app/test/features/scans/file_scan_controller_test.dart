@@ -139,66 +139,74 @@ void main() {
       );
     });
 
-    test('defaults allowHashLookup to false, tracks progress, and submits scan', () async {
-      bool? capturedOptIn;
-      final repo = _FakeFileScanRepository(
-        onScanFile: ({
-          required fileName,
-          filePath,
-          bytes,
-          required sizeBytes,
-          allowHashLookup = false,
-          onSendProgress,
-          cancelToken,
-        }) async {
-          capturedOptIn = allowHashLookup;
-          onSendProgress?.call(512, 1024);
-          return _makeFileResult();
-        },
-      );
+    test(
+      'defaults allowHashLookup to false, tracks progress, and submits scan',
+      () async {
+        bool? capturedOptIn;
+        final repo = _FakeFileScanRepository(
+          onScanFile:
+              ({
+                required fileName,
+                filePath,
+                bytes,
+                required sizeBytes,
+                allowHashLookup = false,
+                onSendProgress,
+                cancelToken,
+              }) async {
+                capturedOptIn = allowHashLookup;
+                onSendProgress?.call(512, 1024);
+                return _makeFileResult();
+              },
+        );
 
-      final container = ProviderContainer(
-        overrides: [scanRepositoryProvider.overrideWithValue(repo)],
-      );
-      addTearDown(container.dispose);
+        final container = ProviderContainer(
+          overrides: [scanRepositoryProvider.overrideWithValue(repo)],
+        );
+        addTearDown(container.dispose);
 
-      final sub = container.listen(fileScanControllerProvider, (_, _) {});
-      addTearDown(sub.close);
+        final sub = container.listen(fileScanControllerProvider, (_, _) {});
+        addTearDown(sub.close);
 
-      final controller = container.read(fileScanControllerProvider.notifier);
-      expect(container.read(fileScanControllerProvider).allowHashLookup, isFalse);
+        final controller = container.read(fileScanControllerProvider.notifier);
+        expect(
+          container.read(fileScanControllerProvider).allowHashLookup,
+          isFalse,
+        );
 
-      controller.selectFile(
-        fileName: 'report.pdf',
-        filePath: '/tmp/report.pdf',
-        sizeBytes: 1024,
-      );
-      final res = await controller.submitScan();
-      expect(res, isNotNull);
-      expect(capturedOptIn, isFalse);
-      expect(container.read(fileScanControllerProvider).isLoading, isFalse);
+        controller.selectFile(
+          fileName: 'report.pdf',
+          filePath: '/tmp/report.pdf',
+          sizeBytes: 1024,
+        );
+        final res = await controller.submitScan();
+        expect(res, isNotNull);
+        expect(capturedOptIn, isFalse);
+        expect(container.read(fileScanControllerProvider).isLoading, isFalse);
 
-      controller.setAllowHashLookup(true);
-      await controller.submitScan();
-      expect(capturedOptIn, isTrue);
-    });
+        controller.setAllowHashLookup(true);
+        await controller.submitScan();
+        expect(capturedOptIn, isTrue);
+      },
+    );
 
     test('handles cancellation and ScanFailure cleanly', () async {
       final completer = Completer<ScanResult>();
       CancelToken? seenToken;
       final repo = _FakeFileScanRepository(
-        onScanFile: ({
-          required fileName,
-          filePath,
-          bytes,
-          required sizeBytes,
-          allowHashLookup = false,
-          onSendProgress,
-          cancelToken,
-        }) {
-          seenToken = cancelToken;
-          return completer.future;
-        },
+        onScanFile:
+            ({
+              required fileName,
+              filePath,
+              bytes,
+              required sizeBytes,
+              allowHashLookup = false,
+              onSendProgress,
+              cancelToken,
+            }) {
+              seenToken = cancelToken;
+              return completer.future;
+            },
       );
 
       final container = ProviderContainer(
@@ -229,28 +237,32 @@ void main() {
       expect(await future, isNull);
 
       final failingRepo = _FakeFileScanRepository(
-        onScanFile: ({
-          required fileName,
-          filePath,
-          bytes,
-          required sizeBytes,
-          allowHashLookup = false,
-          onSendProgress,
-          cancelToken,
-        }) async {
-          throw const ScanFailure(
-            code: 'PAYLOAD_TOO_LARGE',
-            message: 'File exceeds 10 MB limit.',
-            statusCode: 413,
-          );
-        },
+        onScanFile:
+            ({
+              required fileName,
+              filePath,
+              bytes,
+              required sizeBytes,
+              allowHashLookup = false,
+              onSendProgress,
+              cancelToken,
+            }) async {
+              throw const ScanFailure(
+                code: 'PAYLOAD_TOO_LARGE',
+                message: 'File exceeds 10 MB limit.',
+                statusCode: 413,
+              );
+            },
       );
 
       final failContainer = ProviderContainer(
         overrides: [scanRepositoryProvider.overrideWithValue(failingRepo)],
       );
       addTearDown(failContainer.dispose);
-      final failSub = failContainer.listen(fileScanControllerProvider, (_, _) {});
+      final failSub = failContainer.listen(
+        fileScanControllerProvider,
+        (_, _) {},
+      );
       addTearDown(failSub.close);
 
       final failCtrl = failContainer.read(fileScanControllerProvider.notifier);

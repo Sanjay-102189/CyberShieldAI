@@ -143,49 +143,52 @@ void main() {
       expect(ai.explanation.keyFindings, ['Credential harvesting detected.']);
     });
 
-    test('parses optional aiExplanation on ScanResult when present, null, or omitted', () {
-      final baseDetailJson = {
-        'scanId': '11111111-2222-4333-8444-555555555555',
-        'scanType': 'URL',
-        'verdict': 'MALICIOUS',
-        'assessmentLevel': 'HIGH_COVERAGE',
-        'evidenceSummary': <dynamic>[],
-        'appliedRules': ['STRONG_MALICIOUS_EVIDENCE'],
-        'explanation': 'Deterministic malicious summary.',
-        'providerStatus': <dynamic>[],
-        'createdAt': '2026-11-30T15:00:00.000Z',
-      };
-
-      final withoutAi = ScanResult.fromJson(baseDetailJson);
-      expect(withoutAi.aiExplanation, isNull);
-
-      final withNullAi = ScanResult.fromJson({
-        ...baseDetailJson,
-        'aiExplanation': null,
-      });
-      expect(withNullAi.aiExplanation, isNull);
-
-      final withAi = ScanResult.fromJson({
-        ...baseDetailJson,
-        'aiExplanation': {
+    test(
+      'parses optional aiExplanation on ScanResult when present, null, or omitted',
+      () {
+        final baseDetailJson = {
           'scanId': '11111111-2222-4333-8444-555555555555',
+          'scanType': 'URL',
           'verdict': 'MALICIOUS',
-          'riskLevel': 'HIGH',
-          'generatedBy': 'ai',
-          'providerName': 'gemini',
-          'generatedAt': '2026-11-30T15:01:00.000Z',
-          'explanation': {
-            'summary': 'Gemini detected phishing patterns.',
-            'keyFindings': ['Credential harvesting detected.'],
-            'recommendedActions': ['Do not open the link.'],
-            'limitations': 'Summary reflects retained telemetry only.',
+          'assessmentLevel': 'HIGH_COVERAGE',
+          'evidenceSummary': <dynamic>[],
+          'appliedRules': ['STRONG_MALICIOUS_EVIDENCE'],
+          'explanation': 'Deterministic malicious summary.',
+          'providerStatus': <dynamic>[],
+          'createdAt': '2026-11-30T15:00:00.000Z',
+        };
+
+        final withoutAi = ScanResult.fromJson(baseDetailJson);
+        expect(withoutAi.aiExplanation, isNull);
+
+        final withNullAi = ScanResult.fromJson({
+          ...baseDetailJson,
+          'aiExplanation': null,
+        });
+        expect(withNullAi.aiExplanation, isNull);
+
+        final withAi = ScanResult.fromJson({
+          ...baseDetailJson,
+          'aiExplanation': {
+            'scanId': '11111111-2222-4333-8444-555555555555',
+            'verdict': 'MALICIOUS',
+            'riskLevel': 'HIGH',
+            'generatedBy': 'ai',
+            'providerName': 'gemini',
+            'generatedAt': '2026-11-30T15:01:00.000Z',
+            'explanation': {
+              'summary': 'Gemini detected phishing patterns.',
+              'keyFindings': ['Credential harvesting detected.'],
+              'recommendedActions': ['Do not open the link.'],
+              'limitations': 'Summary reflects retained telemetry only.',
+            },
           },
-        },
-      });
-      expect(withAi.aiExplanation, isNotNull);
-      expect(withAi.aiExplanation!.providerName, 'gemini');
-      expect(withAi.aiExplanation!.riskLevel, RiskLevel.high);
-    });
+        });
+        expect(withAi.aiExplanation, isNotNull);
+        expect(withAi.aiExplanation!.providerName, 'gemini');
+        expect(withAi.aiExplanation!.riskLevel, RiskLevel.high);
+      },
+    );
 
     test('parses FILE ScanResult and ScanHistoryItem with fileSummary', () {
       final fileScanJson = {

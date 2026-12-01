@@ -180,77 +180,95 @@ void main() {
       expect(state.response?.providerName, 'deterministic-template');
     });
 
-    test('hydrateFromPersisted populates state once and never overwrites loading or existing response', () async {
-      final completer = Completer<AIExplanationResponse>();
-      final repo = _FakeScanRepository(
-        onExplain: (_, {cancelToken}) => completer.future,
-      );
+    test(
+      'hydrateFromPersisted populates state once and never overwrites loading or existing response',
+      () async {
+        final completer = Completer<AIExplanationResponse>();
+        final repo = _FakeScanRepository(
+          onExplain: (_, {cancelToken}) => completer.future,
+        );
 
-      final container = ProviderContainer(
-        overrides: [scanRepositoryProvider.overrideWithValue(repo)],
-      );
-      addTearDown(container.dispose);
+        final container = ProviderContainer(
+          overrides: [scanRepositoryProvider.overrideWithValue(repo)],
+        );
+        addTearDown(container.dispose);
 
-      final sub = container.listen(
-        aiExplanationControllerProvider(scanId),
-        (_, _) {},
-      );
-      addTearDown(sub.close);
+        final sub = container.listen(
+          aiExplanationControllerProvider(scanId),
+          (_, _) {},
+        );
+        addTearDown(sub.close);
 
-      final controller = container.read(
-        aiExplanationControllerProvider(scanId).notifier,
-      );
+        final controller = container.read(
+          aiExplanationControllerProvider(scanId).notifier,
+        );
 
-      // Null input is a no-op
-      controller.hydrateFromPersisted(null);
-      expect(container.read(aiExplanationControllerProvider(scanId)).response, isNull);
+        // Null input is a no-op
+        controller.hydrateFromPersisted(null);
+        expect(
+          container.read(aiExplanationControllerProvider(scanId)).response,
+          isNull,
+        );
 
-      // Hydrates when idle and empty
-      final persisted = _makeExplanation();
-      controller.hydrateFromPersisted(persisted);
-      final hydrated = container.read(aiExplanationControllerProvider(scanId));
-      expect(hydrated.response?.providerName, 'gemini');
-      expect(hydrated.failure, isNull);
-      expect(hydrated.isCancelled, isFalse);
+        // Hydrates when idle and empty
+        final persisted = _makeExplanation();
+        controller.hydrateFromPersisted(persisted);
+        final hydrated = container.read(
+          aiExplanationControllerProvider(scanId),
+        );
+        expect(hydrated.response?.providerName, 'gemini');
+        expect(hydrated.failure, isNull);
+        expect(hydrated.isCancelled, isFalse);
 
-      // Does not overwrite an existing response
-      final groqResponse = _makeExplanation(generatedBy: 'fallback');
-      controller.hydrateFromPersisted(groqResponse);
-      expect(
-        container.read(aiExplanationControllerProvider(scanId)).response?.providerName,
-        'gemini',
-      );
+        // Does not overwrite an existing response
+        final groqResponse = _makeExplanation(generatedBy: 'fallback');
+        controller.hydrateFromPersisted(groqResponse);
+        expect(
+          container
+              .read(aiExplanationControllerProvider(scanId))
+              .response
+              ?.providerName,
+          'gemini',
+        );
 
-      // Does not overwrite an active loading request on a fresh scanId
-      const loadingScanId = '22222222-3333-4444-8555-666666666666';
-      final loadingSub = container.listen(
-        aiExplanationControllerProvider(loadingScanId),
-        (_, _) {},
-      );
-      addTearDown(loadingSub.close);
+        // Does not overwrite an active loading request on a fresh scanId
+        const loadingScanId = '22222222-3333-4444-8555-666666666666';
+        final loadingSub = container.listen(
+          aiExplanationControllerProvider(loadingScanId),
+          (_, _) {},
+        );
+        addTearDown(loadingSub.close);
 
-      final loadingController = container.read(
-        aiExplanationControllerProvider(loadingScanId).notifier,
-      );
-      final future = loadingController.explainScan();
-      await Future<void>.delayed(Duration.zero);
-      expect(
-        container.read(aiExplanationControllerProvider(loadingScanId)).isLoading,
-        isTrue,
-      );
+        final loadingController = container.read(
+          aiExplanationControllerProvider(loadingScanId).notifier,
+        );
+        final future = loadingController.explainScan();
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          container
+              .read(aiExplanationControllerProvider(loadingScanId))
+              .isLoading,
+          isTrue,
+        );
 
-      loadingController.hydrateFromPersisted(persisted);
-      expect(
-        container.read(aiExplanationControllerProvider(loadingScanId)).response,
-        isNull,
-      );
+        loadingController.hydrateFromPersisted(persisted);
+        expect(
+          container
+              .read(aiExplanationControllerProvider(loadingScanId))
+              .response,
+          isNull,
+        );
 
-      completer.complete(groqResponse);
-      expect(await future, isTrue);
-      expect(
-        container.read(aiExplanationControllerProvider(loadingScanId)).response?.providerName,
-        'deterministic-template',
-      );
-    });
+        completer.complete(groqResponse);
+        expect(await future, isTrue);
+        expect(
+          container
+              .read(aiExplanationControllerProvider(loadingScanId))
+              .response
+              ?.providerName,
+          'deterministic-template',
+        );
+      },
+    );
   });
 }

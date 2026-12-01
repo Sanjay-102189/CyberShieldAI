@@ -103,21 +103,22 @@ void main() {
       );
 
       final repo = _FakeFileScreenRepo(
-        onScanFile: ({
-          required fileName,
-          filePath,
-          bytes,
-          required sizeBytes,
-          allowHashLookup = false,
-          onSendProgress,
-          cancelToken,
-        }) {
-          lastOptIn = allowHashLookup;
-          if (!completer.isCompleted) {
-            return completer.future;
-          }
-          return Future.value(result);
-        },
+        onScanFile:
+            ({
+              required fileName,
+              filePath,
+              bytes,
+              required sizeBytes,
+              allowHashLookup = false,
+              onSendProgress,
+              cancelToken,
+            }) {
+              lastOptIn = allowHashLookup;
+              if (!completer.isCompleted) {
+                return completer.future;
+              }
+              return Future.value(result);
+            },
         onGetDetails: (id, {cancelToken}) async => result,
       );
 
@@ -171,7 +172,10 @@ void main() {
 
       expect(lastOptIn, isTrue);
       expect(find.text('Scan Details'), findsOneWidget);
-      expect(find.textContaining('Format: PDF (application/pdf)'), findsOneWidget);
+      expect(
+        find.textContaining('Format: PDF (application/pdf)'),
+        findsOneWidget,
+      );
     },
   );
 }
