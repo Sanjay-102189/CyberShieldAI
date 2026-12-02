@@ -139,14 +139,150 @@ interface AIExplanationDiagnosticEvent {
   finishReason?: string;
 }
 
+const ALLOWED_DIAGNOSTIC_EVENTS = new Set<AIExplanationDiagnosticEvent['event']>([
+  'provider_attempt',
+  'provider_success',
+  'provider_output_rejected',
+  'provider_failure',
+  'fallback_used',
+]);
+
+const ALLOWED_PROVIDER_NAMES = new Set<string>([
+  'gemini',
+  'groq',
+  'deterministic-template',
+]);
+
+const ALLOWED_FAILURE_CATEGORIES = new Set<string>([
+  'TIMEOUT',
+  'NETWORK_ERROR',
+  'HTTP_ERROR',
+  'RESPONSE_TOO_LARGE',
+  'STREAM_ERROR',
+  'MALFORMED_JSON',
+  'PROMPT_BLOCKED',
+  'INCOMPLETE_FINISH_REASON',
+  'UNEXPECTED_STRUCTURE',
+  'MALFORMED_STRUCTURED_JSON',
+  'SCHEMA_VALIDATION_FAILED',
+  'SANITIZED_SCHEMA_VALIDATION_FAILED',
+  'VERDICT_CONTRADICTION',
+  'PROVIDER_ERROR',
+]);
+
+const ALLOWED_ERROR_CLASSES = new Set<string>([
+  'GeminiProviderError',
+  'GroqProviderError',
+  'AIProviderTimeoutError',
+  'Error',
+  'TypeError',
+  'SyntaxError',
+  'RangeError',
+  'AbortError',
+  'string',
+  'object',
+]);
+
+const ALLOWED_FINISH_REASONS = new Set<string>([
+  'STOP',
+  'MAX_TOKENS',
+  'SAFETY',
+  'RECITATION',
+  'LANGUAGE',
+  'OTHER',
+  'BLOCKLIST',
+  'PROHIBITED_CONTENT',
+  'SPII',
+  'MALFORMED_FUNCTION_CALL',
+  'FINISH_REASON_UNSPECIFIED',
+  'stop',
+  'length',
+  'content_filter',
+  'tool_calls',
+]);
+
+function allowlistDiagnosticToken(
+  raw: string,
+  allowed: ReadonlySet<string>,
+): string {
+  return allowed.has(raw) ? raw : 'unknown';
+}
+
+function sanitizeValidationPaths(
+  paths: readonly string[] | undefined,
+): string[] | undefined {
+  if (!paths || paths.length === 0) {
+    return undefined;
+  }
+  const sanitized = paths
+    .slice(0, 10)
+    .map((p) => p.replace(/[\u0000-\u001f\u007f]/g, '').trim())
+    .filter((p) => /^[A-Za-z0-9_.()-]{1,48}$/.test(p));
+  return sanitized.length > 0 ? sanitized : undefined;
+}
+
+function buildSanitizedDiagnosticPayload(
+  payload: AIExplanationDiagnosticEvent,
+): AIExplanationDiagnosticEvent | null {
+  if (!ALLOWED_DIAGNOSTIC_EVENTS.has(payload.event)) {
+    return null;
+  }
+
+  const sanitizedPaths = sanitizeValidationPaths(payload.validationPaths);
+
+  return {
+    event: payload.event,
+    providerName: allowlistDiagnosticToken(
+      payload.providerName,
+      ALLOWED_PROVIDER_NAMES,
+    ),
+    ...(payload.failureCategory !== undefined
+      ? {
+          failureCategory: allowlistDiagnosticToken(
+            payload.failureCategory,
+            ALLOWED_FAILURE_CATEGORIES,
+          ),
+        }
+      : {}),
+    ...(typeof payload.httpStatus === 'number' &&
+    Number.isInteger(payload.httpStatus) &&
+    payload.httpStatus >= 100 &&
+    payload.httpStatus <= 599
+      ? { httpStatus: payload.httpStatus }
+      : {}),
+    ...(payload.errorClass !== undefined
+      ? {
+          errorClass: allowlistDiagnosticToken(
+            payload.errorClass,
+            ALLOWED_ERROR_CLASSES,
+          ),
+        }
+      : {}),
+    ...(sanitizedPaths ? { validationPaths: sanitizedPaths } : {}),
+    ...(payload.finishReason !== undefined
+      ? {
+          finishReason: allowlistDiagnosticToken(
+            payload.finishReason,
+            ALLOWED_FINISH_REASONS,
+          ),
+        }
+      : {}),
+  };
+}
+
 function logAIDiagnostic(
   level: 'info' | 'warn',
   payload: AIExplanationDiagnosticEvent,
 ): void {
-  if (process.env.NODE_ENV !== 'development') {
+  const nodeEnv = process.env.NODE_ENV;
+  if (nodeEnv !== 'development' && nodeEnv !== 'production') {
     return;
   }
-  const serialized = JSON.stringify(payload);
+  const sanitized = buildSanitizedDiagnosticPayload(payload);
+  if (!sanitized) {
+    return;
+  }
+  const serialized = JSON.stringify(sanitized);
   if (level === 'warn') {
     console.warn('[AI_EXPLAIN]', serialized);
   } else {

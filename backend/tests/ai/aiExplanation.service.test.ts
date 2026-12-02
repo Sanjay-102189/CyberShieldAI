@@ -491,7 +491,110 @@ describe('AIExplanationService', () => {
       });
     });
 
-    it.each(['production', 'test', 'staging', undefined])(
+    it('emits sanitized diagnostic events in production without leaking secrets, URLs, or arbitrary properties', async () => {
+      process.env.NODE_ENV = 'production';
+      const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const secretApiKey = 'AIzaSyProdSecretNeverLog123456';
+      const gemini = new GeminiExplanationProvider({
+        apiKey: secretApiKey,
+        fetchFn: vi.fn(
+          async () =>
+            new Response(
+              JSON.stringify({
+                error: {
+                  message: `Model not found for https://evil.example/?token=${secretApiKey}`,
+                },
+              }),
+              { status: 404, headers: { 'content-type': 'application/json' } },
+            ),
+        ),
+      });
+
+      const adversarialProvider: AIExplanationProvider = {
+        name: 'custom/provider?secret=123',
+        explainScan: async () => {
+          class SecretLeakingError extends Error {
+            errorCategory = 'HTTP_ERROR_secret=abc';
+            httpStatus = 429;
+            finishReason = 'CUSTOM_REASON_secret=xyz';
+            validationPaths = [
+              'summary',
+              'https://evil.example/leak?key=AIza123',
+              'keyFindings.0',
+            ];
+            apiKey = secretApiKey;
+            headers = { 'x-goog-api-key': secretApiKey };
+          }
+          const err = new SecretLeakingError(
+            'raw prompt https://evil.example/uid-123',
+          );
+          err.name = 'SecretLeakingError_fragment';
+          throw err;
+        },
+      };
+
+      const service = new AIExplanationService({
+        providers: [gemini, adversarialProvider],
+        now: () => NOW,
+      });
+
+      const res = await service.explainScan(
+        makeScanDetail({
+          sanitizedUrl: 'https://private-target.example/reset?token=xyz',
+        }),
+      );
+      expect(res.generatedBy).toBe('fallback');
+      expect(res.providerName).toBe('deterministic-template');
+
+      const infoPayloads = infoSpy.mock.calls.map((c) =>
+        JSON.parse(String(c[1])) as Record<string, unknown>,
+      );
+      const warnPayloads = warnSpy.mock.calls.map((c) =>
+        JSON.parse(String(c[1])) as Record<string, unknown>,
+      );
+
+      expect(infoPayloads).toEqual([
+        { event: 'provider_attempt', providerName: 'gemini' },
+        { event: 'provider_attempt', providerName: 'unknown' },
+        { event: 'fallback_used', providerName: 'deterministic-template' },
+      ]);
+      expect(warnPayloads).toEqual([
+        {
+          event: 'provider_failure',
+          providerName: 'gemini',
+          failureCategory: 'HTTP_ERROR',
+          httpStatus: 404,
+          errorClass: 'GeminiProviderError',
+        },
+        {
+          event: 'provider_failure',
+          providerName: 'unknown',
+          failureCategory: 'unknown',
+          httpStatus: 429,
+          errorClass: 'unknown',
+          validationPaths: ['summary', 'keyFindings.0'],
+          finishReason: 'unknown',
+        },
+      ]);
+
+      const allLogged = [
+        ...infoSpy.mock.calls.flat(),
+        ...warnSpy.mock.calls.flat(),
+      ].join(' ');
+      expect(allLogged).not.toContain(secretApiKey);
+      expect(allLogged).not.toContain('evil.example');
+      expect(allLogged).not.toContain('private-target.example');
+      expect(allLogged).not.toContain('uid-123');
+      expect(allLogged).not.toContain('x-goog-api-key');
+      expect(allLogged).not.toContain('custom');
+      expect(allLogged).not.toContain('secret');
+      expect(allLogged).not.toContain('SecretLeakingError');
+      expect(allLogged).not.toContain('CUSTOM_REASON');
+    });
+
+    it.each(['test', 'staging', undefined])(
       'does not emit diagnostic logs when NODE_ENV=%s',
       async (nodeEnv) => {
         if (nodeEnv === undefined) {
