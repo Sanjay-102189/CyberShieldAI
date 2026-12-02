@@ -594,6 +594,245 @@ describe('AIExplanationService', () => {
       expect(allLogged).not.toContain('CUSTOM_REASON');
     });
 
+    it('classifies recognized Google HTTP 400/403 status and reason codes safely and falls back to HTTP_ERROR for unknown, malformed, or oversized bodies', async () => {
+      process.env.NODE_ENV = 'production';
+      const secretApiKey = 'AIzaSyProdErrorTestSecret999';
+
+      const cases: Array<{
+        status: number;
+        body: string;
+        expectedCategory: string;
+      }> = [
+        {
+          status: 400,
+          body: JSON.stringify({
+            error: {
+              code: 400,
+              message: `API key not valid: ${secretApiKey}`,
+              status: 'INVALID_ARGUMENT',
+              details: [
+                {
+                  '@type': 'type.googleapis.com/google.rpc.ErrorInfo',
+                  reason: 'API_KEY_INVALID',
+                },
+              ],
+            },
+          }),
+          expectedCategory: 'API_KEY_INVALID',
+        },
+        {
+          status: 403,
+          body: JSON.stringify({
+            error: {
+              code: 403,
+              message: `Requests to this API are blocked for ${secretApiKey}`,
+              status: 'PERMISSION_DENIED',
+              details: [{ reason: 'API_KEY_SERVICE_BLOCKED' }],
+            },
+          }),
+          expectedCategory: 'API_KEY_SERVICE_BLOCKED',
+        },
+        {
+          status: 400,
+          body: JSON.stringify({
+            error: {
+              code: 400,
+              message: 'Invalid JSON schema field',
+              status: 'INVALID_ARGUMENT',
+            },
+          }),
+          expectedCategory: 'INVALID_ARGUMENT',
+        },
+        {
+          status: 400,
+          body: JSON.stringify({
+            error: {
+              code: 400,
+              message: 'User location is not supported',
+              status: 'FAILED_PRECONDITION',
+            },
+          }),
+          expectedCategory: 'FAILED_PRECONDITION',
+        },
+        {
+          status: 400,
+          body: JSON.stringify({
+            error: {
+              code: 400,
+              message: `Injected ${secretApiKey}`,
+              status: `UNKNOWN_STATUS_${secretApiKey}`,
+              details: [{ reason: `UNKNOWN_REASON_${secretApiKey}` }],
+            },
+          }),
+          expectedCategory: 'HTTP_ERROR',
+        },
+        {
+          status: 400,
+          body: `not-valid-json ${secretApiKey}`,
+          expectedCategory: 'HTTP_ERROR',
+        },
+        {
+          status: 400,
+          body: JSON.stringify({
+            error: {
+              message: `${secretApiKey} ${'X'.repeat(5000)}`,
+              status: 'INVALID_ARGUMENT',
+              details: [{ reason: 'API_KEY_INVALID' }],
+            },
+          }),
+          expectedCategory: 'HTTP_ERROR',
+        },
+      ];
+
+      for (const testCase of cases) {
+        vi.restoreAllMocks();
+        vi.spyOn(console, 'info').mockImplementation(() => {});
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        const gemini = new GeminiExplanationProvider({
+          apiKey: secretApiKey,
+          fetchFn: vi.fn(
+            async () =>
+              new Response(testCase.body, {
+                status: testCase.status,
+                headers: { 'content-type': 'application/json' },
+              }),
+          ),
+        });
+
+        const service = new AIExplanationService({
+          providers: [gemini],
+          now: () => NOW,
+        });
+
+        const res = await service.explainScan(makeScanDetail());
+        expect(res.generatedBy).toBe('fallback');
+        expect(res.providerName).toBe('deterministic-template');
+
+        const warnPayloads = warnSpy.mock.calls.map((c) =>
+          JSON.parse(String(c[1])) as Record<string, unknown>,
+        );
+        expect(warnPayloads).toEqual([
+          {
+            event: 'provider_failure',
+            providerName: 'gemini',
+            failureCategory: testCase.expectedCategory,
+            httpStatus: testCase.status,
+            errorClass: 'GeminiProviderError',
+          },
+        ]);
+
+        const allLogged = warnSpy.mock.calls.flat().join(' ');
+        expect(allLogged).not.toContain(secretApiKey);
+        expect(allLogged).not.toContain('UNKNOWN_STATUS');
+        expect(allLogged).not.toContain('UNKNOWN_REASON');
+      }
+    });
+
+    it('falls back to HTTP_ERROR without leaking details when HTTP 400 ReadableStream errors during reading', async () => {
+      process.env.NODE_ENV = 'production';
+      vi.spyOn(console, 'info').mockImplementation(() => {});
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const secretLeak = 'AIzaStreamSecretLeak12345';
+      let chunkSent = false;
+      const failingStream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (!chunkSent) {
+            chunkSent = true;
+            controller.enqueue(
+              new TextEncoder().encode(
+                `{"error":{"status":"INVALID_ARGUMENT","message":"${secretLeak}`,
+              ),
+            );
+            return;
+          }
+          controller.error(new Error(`stream read failed: ${secretLeak}`));
+        },
+      });
+
+      const gemini = new GeminiExplanationProvider({
+        apiKey: secretLeak,
+        fetchFn: vi.fn(
+          async () =>
+            new Response(failingStream, {
+              status: 400,
+              headers: { 'content-type': 'application/json' },
+            }),
+        ),
+      });
+
+      const service = new AIExplanationService({
+        providers: [gemini],
+        now: () => NOW,
+      });
+
+      const res = await service.explainScan(makeScanDetail());
+      expect(res.generatedBy).toBe('fallback');
+      expect(res.providerName).toBe('deterministic-template');
+
+      const warnPayloads = warnSpy.mock.calls.map((c) =>
+        JSON.parse(String(c[1])) as Record<string, unknown>,
+      );
+      expect(warnPayloads).toEqual([
+        {
+          event: 'provider_failure',
+          providerName: 'gemini',
+          failureCategory: 'HTTP_ERROR',
+          httpStatus: 400,
+          errorClass: 'GeminiProviderError',
+        },
+      ]);
+
+      const allLogged = warnSpy.mock.calls.flat().join(' ');
+      expect(allLogged).not.toContain(secretLeak);
+      expect(allLogged).not.toContain('stream read failed');
+      expect(allLogged).not.toContain('INVALID_ARGUMENT');
+    });
+
+    it('propagates AbortError without logging provider_failure or fallback when AbortSignal fires during HTTP 400 error-body read', async () => {
+      process.env.NODE_ENV = 'production';
+      const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const clientAbort = new AbortController();
+      const abortingStream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.enqueue(new TextEncoder().encode('{"error":'));
+          clientAbort.abort();
+          controller.close();
+        },
+      });
+
+      const gemini = new GeminiExplanationProvider({
+        apiKey: 'AIzaAbortTestKey123',
+        fetchFn: vi.fn(
+          async () =>
+            new Response(abortingStream, {
+              status: 400,
+              headers: { 'content-type': 'application/json' },
+            }),
+        ),
+      });
+
+      const service = new AIExplanationService({
+        providers: [gemini],
+        now: () => NOW,
+      });
+
+      await expect(
+        service.explainScan(makeScanDetail(), clientAbort.signal),
+      ).rejects.toMatchObject({ name: 'AbortError' });
+
+      expect(warnSpy).not.toHaveBeenCalled();
+      const infoPayloads = infoSpy.mock.calls.map((c) =>
+        JSON.parse(String(c[1])) as Record<string, unknown>,
+      );
+      expect(infoPayloads).toEqual([
+        { event: 'provider_attempt', providerName: 'gemini' },
+      ]);
+    });
+
     it.each(['test', 'staging', undefined])(
       'does not emit diagnostic logs when NODE_ENV=%s',
       async (nodeEnv) => {
