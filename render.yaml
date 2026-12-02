@@ -1,0 +1,54 @@
+services:
+  - type: web
+    name: cybershield-ai-backend
+    runtime: node
+    rootDir: backend
+    # Free tier spins down on idle (beta deployment); upgrade to starter for always-on production.
+    plan: free
+    region: singapore
+    autoDeploy: false
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/v1/health/ready
+    envVars:
+      - key: NODE_VERSION
+        value: "26"
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      # Native mobile clients do not send an Origin header and are permitted by app.ts.
+      # Leave empty to deny arbitrary browser origins unless a web client is explicitly added.
+      - key: ALLOWED_ORIGINS
+        value: ""
+      - key: RATE_LIMIT_WINDOW_MS
+        value: "60000"
+      - key: RATE_LIMIT_MAX
+        value: "100"
+      - key: VIRUSTOTAL_ENABLED
+        value: "false"
+      - key: VIRUSTOTAL_ALLOW_SUBMIT
+        value: "false"
+      - key: VIRUSTOTAL_RPM_LIMIT
+        value: "3"
+      - key: VIRUSTOTAL_DAILY_LIMIT
+        value: "400"
+      - key: VIRUSTOTAL_CACHE_TTL_MS
+        value: "900000"
+      - key: GEMINI_ENABLED
+        value: "true"
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: GROQ_ENABLED
+        value: "false"
+      - key: GROQ_MODEL
+        value: llama-3.3-70b-versatile
+      - key: AI_EXPLANATION_TIMEOUT_MS
+        value: "8000"
+      # Dashboard-managed secrets (configured manually in Render; never committed)
+      - key: MONGODB_URI
+        sync: false
+      - key: FIREBASE_SERVICE_ACCOUNT
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
