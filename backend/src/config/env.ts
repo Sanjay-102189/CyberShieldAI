@@ -12,6 +12,25 @@ function booleanFromEnv(defaultValue: boolean) {
     .default(defaultValue);
 }
 
+function extractMongoDatabaseName(uri: string): string | null {
+  const match = uri.match(/^mongodb(?:\+srv)?:\/\/([^?#]*)/i);
+  if (!match) return null;
+  const authorityAndPath = match[1] ?? '';
+  const slashIndex = authorityAndPath.indexOf('/');
+  if (slashIndex === -1) return null;
+
+  const rawDbSegment =
+    authorityAndPath.slice(slashIndex + 1).split('/')[0] ?? '';
+  const trimmed = rawDbSegment.trim();
+  if (!trimmed) return null;
+
+  try {
+    return decodeURIComponent(trimmed).trim() || null;
+  } catch {
+    return trimmed;
+  }
+}
+
 const envSchema = z
   .object({
     PORT: z.coerce.number().int().min(1).max(65535).default(5000),
@@ -34,6 +53,7 @@ const envSchema = z
       .default('http://localhost:3000,http://localhost:5000'),
     RATE_LIMIT_WINDOW_MS: z.coerce.number().int().positive().default(60_000),
     RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
     VIRUSTOTAL_ENABLED: booleanFromEnv(false),
     VIRUSTOTAL_API_KEY: z.string().trim().optional().default(''),
     VIRUSTOTAL_ALLOW_SUBMIT: booleanFromEnv(false),
@@ -59,6 +79,17 @@ const envSchema = z
       .default(8000),
   })
   .superRefine((data, ctx) => {
+    if (data.NODE_ENV === 'production') {
+      const dbName = extractMongoDatabaseName(data.MONGODB_URI);
+      if (!dbName || dbName.toLowerCase() === 'test') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['MONGODB_URI'],
+          message:
+            'MONGODB_URI must specify a non-default database name in production (cannot be empty or "test")',
+        });
+      }
+    }
     if (data.VIRUSTOTAL_ENABLED && !data.VIRUSTOTAL_API_KEY) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,

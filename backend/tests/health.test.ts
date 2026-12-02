@@ -31,6 +31,68 @@ describe('Environment validation', () => {
       parseEnv({ MONGODB_URI: TEST_MONGODB_URI, PORT: '70000' }),
     ).toThrow();
   });
+
+  it('requires a non-default database name in MONGODB_URI when NODE_ENV=production', () => {
+    // Valid production URIs
+    expect(
+      parseEnv({
+        NODE_ENV: 'production',
+        MONGODB_URI: 'mongodb+srv://cluster.example.mongodb.net/cybershieldai_prod',
+      }).MONGODB_URI,
+    ).toContain('/cybershieldai_prod');
+
+    expect(
+      parseEnv({
+        NODE_ENV: 'production',
+        MONGODB_URI:
+          'mongodb+srv://user%40org:p%40ss%2Fword@cluster.example.mongodb.net/cybershieldai_prod?retryWrites=true&w=majority',
+      }).NODE_ENV,
+    ).toBe('production');
+
+    expect(
+      parseEnv({
+        NODE_ENV: 'production',
+        MONGODB_URI:
+          'mongodb://user:pass@host1:27017,host2:27017/custom_prod_db?replicaSet=rs0',
+      }).NODE_ENV,
+    ).toBe('production');
+
+    // Rejected production URIs: missing path, empty path, or default /test
+    for (const badUri of [
+      'mongodb+srv://user:secret@cluster.example.mongodb.net',
+      'mongodb+srv://user:secret@cluster.example.mongodb.net?retryWrites=true',
+      'mongodb+srv://user:secret@cluster.example.mongodb.net/',
+      'mongodb+srv://user:secret@cluster.example.mongodb.net/?retryWrites=true',
+      'mongodb+srv://user:secret@cluster.example.mongodb.net/test',
+      'mongodb+srv://user:secret@cluster.example.mongodb.net/test?retryWrites=true',
+      'mongodb://localhost:27017/TEST',
+    ]) {
+      let caughtError: unknown;
+      try {
+        parseEnv({ NODE_ENV: 'production', MONGODB_URI: badUri });
+      } catch (err) {
+        caughtError = err;
+      }
+      expect(caughtError).toBeDefined();
+      // Never leak URI or credentials in validation error output
+      expect(String(caughtError)).not.toContain('secret');
+      expect(String(caughtError)).not.toContain(badUri);
+    }
+
+    // Preserves development and test compatibility without explicit DB path
+    expect(
+      parseEnv({
+        NODE_ENV: 'development',
+        MONGODB_URI: 'mongodb://localhost:27017',
+      }).NODE_ENV,
+    ).toBe('development');
+    expect(
+      parseEnv({
+        NODE_ENV: 'test',
+        MONGODB_URI: 'mongodb://localhost:27017/test',
+      }).NODE_ENV,
+    ).toBe('test');
+  });
 });
 
 describe('GET /api/v1/health & /api/v1/health/ready', () => {

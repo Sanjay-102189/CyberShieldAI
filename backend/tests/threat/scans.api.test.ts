@@ -761,19 +761,45 @@ describe('POST /api/v1/scans/url HTTP API integration', () => {
       expect(hangingAbortObserved).toBe(false);
     });
 
-    it('fails startup in production if real threat providers are not explicitly configured, and rejects MockThreatIntelProvider or unverified scanApplicationService', async () => {
+    it('allows production startup with VirusTotal disabled (returning INCONCLUSIVE), while rejecting MockThreatIntelProvider or unverified scanApplicationService', async () => {
       const prodEnv = parseEnv({
         MONGODB_URI: 'mongodb://localhost:27017/cybershield_prod',
         NODE_ENV: 'production',
       });
 
-      expect(() =>
-        createApp(prodEnv, {
-          verifyTokenFn,
-          userModel,
-          scanRepository: scanRepo,
-        }),
-      ).toThrow(/Production environment requires explicitly configured/);
+      const prodApp = createApp(prodEnv, {
+        verifyTokenFn,
+        userModel,
+        scanRepository: scanRepo,
+      });
+      const prodServer = await new Promise<
+        ReturnType<typeof prodApp.listen>
+      >((resolve) => {
+        const s = prodApp.listen(0, '127.0.0.1', () => resolve(s));
+      });
+      try {
+        const addr = prodServer.address() as AddressInfo;
+        const res = await fetch(`http://127.0.0.1:${addr.port}/api/v1/scans/url`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            authorization: 'Bearer token-active-1',
+          },
+          body: JSON.stringify({ url: 'https://example.com' }),
+        });
+        expect(res.status).toBe(201);
+        const body = (await res.json()) as {
+          success: boolean;
+          data: { verdict: string; appliedRules: string[] };
+        };
+        expect(body.success).toBe(true);
+        expect(body.data.verdict).toBe('INCONCLUSIVE');
+        expect(body.data.appliedRules).toContain('NO_PROVIDER_EVIDENCE');
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          prodServer.close((err) => (err ? reject(err) : resolve()));
+        });
+      }
 
       expect(() =>
         createApp(prodEnv, {
@@ -782,7 +808,7 @@ describe('POST /api/v1/scans/url HTTP API integration', () => {
           scanProviders: [],
           scanRepository: scanRepo,
         }),
-      ).toThrow(/Production environment requires explicitly configured/);
+      ).not.toThrow();
 
       expect(() =>
         createApp(prodEnv, {
@@ -807,14 +833,20 @@ describe('POST /api/v1/scans/url HTTP API integration', () => {
         }),
       ).toThrow(/does not permit unverified scanApplicationService/);
 
-      // startServer() also fails before listening in production without real providers
-      await expect(
-        startServer({
-          loadEnvFn: () => prodEnv,
-          initFirebaseFn: () => ({}),
-          connectDbFn: async () => ({}),
+      // startServer() boots cleanly in production without VirusTotal enabled
+      const running = await startServer({
+        loadEnvFn: () => ({
+          ...parseEnv({
+            MONGODB_URI: 'mongodb://localhost:27017/cybershield_prod',
+            NODE_ENV: 'production',
+          }),
+          PORT: 0,
         }),
-      ).rejects.toThrow(/Production environment requires explicitly configured/);
+        initFirebaseFn: () => ({}),
+        connectDbFn: async () => ({}),
+        disconnectDbFn: async () => {},
+      });
+      await running.shutdown('SIGTERM');
     });
 
     it('defaults to MockThreatIntelProvider in development and allows it in test', () => {

@@ -118,11 +118,6 @@ function resolveScanApplicationService(
 
     let providers: readonly ThreatIntelProvider[];
     if (options.scanProviders !== undefined) {
-      if (options.scanProviders.length === 0) {
-        throw new Error(
-          'Production environment requires explicitly configured real threat intelligence providers',
-        );
-      }
       if (
         options.scanProviders.some(
           (provider) => provider instanceof MockThreatIntelProvider,
@@ -133,13 +128,10 @@ function resolveScanApplicationService(
         );
       }
       providers = options.scanProviders;
-    } else {
-      if (!env.VIRUSTOTAL_ENABLED) {
-        throw new Error(
-          'Production environment requires explicitly configured real threat intelligence providers',
-        );
-      }
+    } else if (env.VIRUSTOTAL_ENABLED) {
       providers = [buildVirusTotalProvider(env, options.virusTotalFetchFn)];
+    } else {
+      providers = [];
     }
 
     const urlScanService = new UrlScanService({ providers });
@@ -319,6 +311,9 @@ export function createApp(env: AppEnv, options: CreateAppOptions = {}): Express 
   validateProductionRateLimitOverrides(env, options);
 
   app.disable('x-powered-by');
+  if (env.TRUST_PROXY_HOPS > 0) {
+    app.set('trust proxy', env.TRUST_PROXY_HOPS);
+  }
   app.use(helmet());
 
   app.use(
